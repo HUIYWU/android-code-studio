@@ -1,5 +1,6 @@
 package com.tom.rv2ide.language.services.java.diagnostics
 
+import com.siyeh.ig.redundancy.UnusedLabelInspection
 import com.tom.rv2ide.common.logging.IdeLogConfig
 import com.tom.rv2ide.language.services.java.models.DiagnosticCode
 import com.tom.rv2ide.language.services.kotlin.logging.KlsLogs
@@ -44,6 +45,7 @@ import org.jetbrains.kotlin.com.intellij.codeInspection.uncheckedWarnings.Unchec
 import org.jetbrains.kotlin.com.intellij.codeInspection.unneededThrows.RedundantThrowsDeclarationLocalInspection
 import org.jetbrains.kotlin.com.intellij.codeInspection.accessStaticViaInstance.AccessStaticViaInstanceBase
 import org.jetbrains.kotlin.com.intellij.codeInspection.deadCode.UnusedDeclarationInspectionBase
+import org.jetbrains.kotlin.com.intellij.codeInspection.defUse.DefUseInspection
 import org.jetbrains.kotlin.com.intellij.codeInspection.deprecation.DeprecationInspection
 import org.jetbrains.kotlin.com.intellij.codeInspection.deprecation.MarkedForRemovalInspection
 import org.jetbrains.kotlin.com.intellij.codeInspection.duplicateThrows.DuplicateThrowsInspection
@@ -71,6 +73,7 @@ import org.jetbrains.kotlin.com.intellij.psi.PsiElementVisitor
 import org.jetbrains.kotlin.com.intellij.psi.PsiEnumConstant
 import org.jetbrains.kotlin.com.intellij.psi.PsiField
 import org.jetbrains.kotlin.com.intellij.psi.PsiErrorElement
+import org.jetbrains.kotlin.com.intellij.psi.PsiIdentifier
 import org.jetbrains.kotlin.com.intellij.psi.PsiImplicitClass
 import org.jetbrains.kotlin.com.intellij.psi.PsiJavaFile
 import org.jetbrains.kotlin.com.intellij.psi.PsiLocalVariable
@@ -115,6 +118,8 @@ internal object JavaPsiDiagnosticsCollector {
         as UnusedDeclarationInspectionBase
     val inspections = listOf(
         unused.sharedLocalInspectionTool,
+        UnusedLabelInspection(),
+        DefUseInspection(),
         AccessStaticViaInstanceBase(),
         NumericOverflowInspection(),
         SuspiciousArrayMethodCallInspection(),
@@ -383,8 +388,9 @@ internal object JavaPsiDiagnosticsCollector {
       documentRevision: Long,
   ): JavaUnresolvedMethodDiagnostic? {
     val reference = call.methodExpression
-    if (reference.qualifierExpression != null || reference.resolve() != null) return null
-    val nameElement = reference.referenceNameElement ?: return null
+    if (reference.qualifierExpression != null) return null
+    val nameElement = reference.referenceNameElement as? PsiIdentifier ?: return null
+    if (reference.resolve() != null) return null
     val callRange = call.textRange ?: return null
     val owner = PsiTreeUtil.getParentOfType(call, PsiClass::class.java, false) ?: return null
     val ownerRange = owner.textRange ?: return null

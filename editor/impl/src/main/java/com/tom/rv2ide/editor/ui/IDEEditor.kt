@@ -108,7 +108,6 @@ import org.greenrobot.eventbus.EventBus
 import org.greenrobot.eventbus.Subscribe
 import org.greenrobot.eventbus.ThreadMode
 import org.slf4j.LoggerFactory
-import java.nio.file.Path
 
 /**
  * [CodeEditor] implementation for the IDE.
@@ -170,7 +169,6 @@ constructor(
   private var sigHelpCancelChecker: ICancelChecker? = null
   private var javaFormatJob: Job? = null
   private var applyingJavaFormat = false
-  private var javaUndoTiming: JavaUndoTiming? = null
 
   var languageServer: ILanguageServer? = null
     private set
@@ -317,7 +315,6 @@ constructor(
     val stamp = JavaFormatStamp(file, content, fileVersion, documentRevision)
     val source = content.toString()
     val range = selection ?: wholeFormatRange(content)
-    val timing = if (IdeLogConfig.shouldLogInfo()) JavaFormatTiming() else null
 
     fun isCurrent(): Boolean = !isReleased && languageServer === server && editorLanguage === language &&
         stamp.matches(this.file, text, fileVersion, documentRevision)
@@ -325,15 +322,9 @@ constructor(
     javaFormatJob = editorScope.launch(Dispatchers.Main) {
       try {
         val plan = withContext(Dispatchers.Default) {
-          val start = if (timing != null) System.nanoTime() else 0L
-          val result = planJavaFormatEdits(source, server.formatCode(FormatCodeParams(source, range)))
-          if (timing != null) {
-            timing.workerEnd = System.nanoTime()
-            timing.workerNanos = timing.workerEnd - start
-          }
-          result
+          planJavaFormatEdits(source, server.formatCode(FormatCodeParams(source, range)))
         }
-        if (plan.edits.isNotEmpty() && isCurrent()) applyJavaFormat(stamp, plan, timing)
+        if (plan.edits.isNotEmpty() && isCurrent()) applyJavaFormat(stamp, plan)
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (failure: Exception) {
@@ -347,145 +338,28 @@ constructor(
     return true
   }
 
-  private fun applyJavaFormat(stamp: JavaFormatStamp, plan: JavaFormatEditPlan, timing: JavaFormatTiming?) {
+  private fun applyJavaFormat(stamp: JavaFormatStamp, plan: JavaFormatEditPlan) {
     val content = stamp.content
     val originalVersion = content.documentVersion
-    val start = if (timing != null) System.nanoTime() else 0L
-    val charsBefore = if (timing != null) content.length else 0
-    var applyNanos = 0L
-    var snapshotNanos = 0L
-    var publishNanos = 0L
     applyingJavaFormat = true
-    val replacements = try {
+    try {
       applyJavaFormatEdits(content, plan)
     } finally {
-      if (timing != null) applyNanos = System.nanoTime() - start
       applyingJavaFormat = false
       if (content.documentVersion != originalVersion) {
-        val snapshotStart = if (timing != null) System.nanoTime() else 0L
         val formatted = content.toString()
-        if (timing != null) snapshotNanos = System.nanoTime() - snapshotStart
         markModified()
-        val publishStart = if (timing != null) System.nanoTime() else 0L
         publishDocumentChange(
             DocumentChangeEvent(
                 stamp.file.toPath(), formatted, formatted, ++fileVersion,
                 ChangeType.NEW_TEXT, 0, wholeFormatRange(content),
             ),
         )
-        if (timing != null) publishNanos = System.nanoTime() - publishStart
       }
     }
-    val finishStart = if (timing != null) System.nanoTime() else 0L
     restartInput()
     dispatchEvent(EditorFormatEvent(this, true))
-    if (timing != null) {
-      val end = System.nanoTime()
-      log.info(
-          "JavaEditPerf format edits={} replacements={} chars={}->{} workerMs={} workerToUiMs={} uiMs={} applyMs={} snapshotMs={} publishMs={} finishMs={}",
-          plan.edits.size, replacements, charsBefore, content.length,
-          perfMillis(timing.workerNanos), perfMillis(start - timing.workerEnd), perfMillis(end - start),
-          perfMillis(applyNanos), perfMillis(snapshotNanos), perfMillis(publishNanos), perfMillis(end - finishStart),
-      )
-    }
   }
-
-  override fun undo() {
-    if (editorLanguage !is JavaLanguage || !IdeLogConfig.shouldLogInfo()) {
-      super.undo()
-      return
-    }
-    val timing = JavaUndoTiming()
-    val charsBefore = text.length
-    val start = System.nanoTime()
-    javaUndoTiming = timing
-    try {
-      super.undo()
-    } finally {
-      javaUndoTiming = null
-    }
-    val elapsed = System.nanoTime() - start
-    if (timing.events != 0) {
-      log.info(
-          "JavaEditPerf undo events={} chars={}->{} snapshotChars={} uiMs={} snapshotMs={} publishMs={} " +
-              "afterDeleteMs={} afterInsertMs={} cursorMs={} ensureVisibleMs={}",
-          timing.events, charsBefore, text.length, timing.snapshotChars,
-          perfMillis(elapsed), perfMillis(timing.snapshotNanos), perfMillis(timing.publishNanos),
-          perfMillis(timing.afterDeleteNanos), perfMillis(timing.afterInsertNanos),
-          perfMillis(timing.cursorNanos), perfMillis(timing.ensureVisibleNanos),
-      )
-    }
-  }
-
-  override fun afterDelete(
-      content: Content, startLine: Int, startColumn: Int, endLine: Int, endColumn: Int, deletedContent: CharSequence,
-  ) {
-    measureUndoContentCallback(insertion = false) {
-      super.afterDelete(content, startLine, startColumn, endLine, endColumn, deletedContent)
-    }
-  }
-
-  override fun afterInsert(
-      content: Content, startLine: Int, startColumn: Int, endLine: Int, endColumn: Int, insertedContent: CharSequence,
-  ) {
-    measureUndoContentCallback(insertion = true) {
-      super.afterInsert(content, startLine, startColumn, endLine, endColumn, insertedContent)
-    }
-  }
-
-  override fun updateCursor() = measureUndoCursor { super.updateCursor() }
-
-  override fun updateCursorAnchor(): Float = measureUndoCursor { super.updateCursorAnchor() }
-
-  private inline fun measureUndoContentCallback(insertion: Boolean, action: () -> Unit) {
-    val timing = javaUndoTiming
-    if (timing == null || timing.inContentCallback) {
-      action()
-      return
-    }
-    val start = System.nanoTime()
-    timing.inContentCallback = true
-    try {
-      action()
-    } finally {
-      val elapsed = System.nanoTime() - start
-      timing.inContentCallback = false
-      if (insertion) timing.afterInsertNanos += elapsed else timing.afterDeleteNanos += elapsed
-    }
-  }
-
-  private inline fun <T> measureUndoCursor(action: () -> T): T {
-    val timing = javaUndoTiming
-    if (timing == null || !timing.inContentCallback || timing.inCursorUpdate) return action()
-    val start = System.nanoTime()
-    timing.inCursorUpdate = true
-    return try {
-      action()
-    } finally {
-      timing.cursorNanos += System.nanoTime() - start
-      timing.inCursorUpdate = false
-    }
-  }
-
-  private class JavaFormatTiming {
-    var workerEnd = 0L
-    var workerNanos = 0L
-  }
-
-  private class JavaUndoTiming {
-    var events = 0
-    var snapshotChars = 0L
-    var snapshotNanos = 0L
-    var publishNanos = 0L
-    var afterDeleteNanos = 0L
-    var afterInsertNanos = 0L
-    var cursorNanos = 0L
-    var ensureVisibleNanos = 0L
-    var inContentCallback = false
-    var inCursorUpdate = false
-  }
-
-  private fun perfMillis(nanos: Long): Long = nanos / 1_000_000L
 
   private fun wholeFormatRange(content: Content): Range {
     val lastLine = content.lineCount - 1
@@ -754,17 +628,7 @@ constructor(
   }
 
   override fun ensurePositionVisible(line: Int, column: Int, noAnimation: Boolean) {
-    val timing = javaUndoTiming
-    if (timing == null || !timing.inContentCallback) {
-      super.ensurePositionVisible(line, column, !isEnsurePosAnimEnabled || noAnimation)
-      return
-    }
-    val start = System.nanoTime()
-    try {
-      super.ensurePositionVisible(line, column, !isEnsurePosAnimEnabled || noAnimation)
-    } finally {
-      timing.ensureVisibleNanos += System.nanoTime() - start
-    }
+    super.ensurePositionVisible(line, column, !isEnsurePosAnimEnabled || noAnimation)
   }
 
   override fun getTabWidth(): Int {
@@ -1225,18 +1089,6 @@ measureEditorInitStage("subscribeSelectionChange") {
     eventDispatcher.dispatch(openEvent)
   }
 
-  private fun shouldTraceBattleActionConfig(path: Path): Boolean {
-    return path.toString().contains("BattleActionConfig.java")
-  }
-  private fun safeTraceLine(oneBasedLine: Int): String {
-    val zeroBasedLine = oneBasedLine - 1
-    return if (zeroBasedLine < 0 || zeroBasedLine >= text.lineCount) {
-      "<out-of-range>"
-    } else {
-      text.getLine(zeroBasedLine).toString().replace("\n", "\\n").replace("\r", "\\r")
-    }
-  }
-
   @Suppress("UNCHECKED_CAST")
   private fun diagnosticsRegionSnapshot(diagnostics: DiagnosticsContainer?): List<Any> {
     if (diagnostics == null) {
@@ -1313,7 +1165,6 @@ measureEditorInitStage("subscribeSelectionChange") {
     }
 
     val file = file?.toPath() ?: return
-    val shouldTraceBattleAction = shouldTraceBattleActionConfig(file)
     var type = ChangeType.INSERT
     if (event.action == ContentChangeEvent.ACTION_DELETE) {
       type = ChangeType.DELETE
@@ -1341,14 +1192,7 @@ measureEditorInitStage("subscribeSelectionChange") {
         } else {
           null
         }
-    val timing = javaUndoTiming?.takeIf { event.isCausedByUndoManager }
-    val snapshotStart = if (timing != null) System.nanoTime() else 0L
     val newText = if (fullTextProvider == null) text.toString() else null
-    if (timing != null) {
-      timing.events++
-      timing.snapshotChars += newText?.length?.toLong() ?: 0L
-      timing.snapshotNanos += System.nanoTime() - snapshotStart
-    }
     val nextVersion = ++fileVersion
     val changeEvent =
         DocumentChangeEvent(
@@ -1361,9 +1205,7 @@ measureEditorInitStage("subscribeSelectionChange") {
             changeRange,
             fullTextProvider,
         )
-    val publishStart = if (timing != null) System.nanoTime() else 0L
     publishDocumentChange(changeEvent)
-    if (timing != null) timing.publishNanos += System.nanoTime() - publishStart
   }
 
   private fun publishDocumentChange(changeEvent: DocumentChangeEvent) {

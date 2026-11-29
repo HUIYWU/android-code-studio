@@ -31,10 +31,21 @@ import org.jetbrains.kotlin.com.intellij.openapi.roots.FileIndexFacade
 import org.jetbrains.kotlin.com.intellij.openapi.roots.ProjectRootManager
 import org.jetbrains.kotlin.com.intellij.openapi.roots.ProjectRootModificationTracker
 import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer
-import org.jetbrains.kotlin.com.intellij.openapi.util.registry.Registry
+import org.jetbrains.kotlin.com.intellij.openapi.util.registry.LiveBytecodeRegistryKeys
+import org.jetbrains.kotlin.com.intellij.codeInsight.ConcurrencyAnnotationsManager
+import org.jetbrains.kotlin.com.intellij.codeInsight.NullableNotNullManager
+import org.jetbrains.kotlin.com.intellij.codeInsight.NullableNotNullManagerImpl
+import org.jetbrains.kotlin.com.intellij.codeInsight.annoPackages.installJavaAnnotationPackages
+import org.jetbrains.kotlin.com.intellij.codeInspection.bytecodeAnalysis.ProjectBytecodeAnalysis
+import org.jetbrains.kotlin.com.intellij.java.library.JavaLibraryModificationTracker
+import org.jetbrains.kotlin.com.intellij.util.ForcefulReparseModificationTracker
 import org.jetbrains.kotlin.com.intellij.codeInspection.InspectionManager
 import org.jetbrains.kotlin.com.intellij.codeInspection.InspectionSuppressor
 import org.jetbrains.kotlin.com.intellij.codeInspection.LanguageInspectionSuppressors
+import org.jetbrains.kotlin.com.intellij.codeInspection.bytecodeAnalysis.BytecodeAnalysisSuppressor
+import org.jetbrains.kotlin.com.intellij.util.gist.GistManager
+import org.jetbrains.kotlin.com.intellij.codeInspection.dataFlow.java.JavaDataFlowIRProvider
+import org.jetbrains.kotlin.com.intellij.codeInspection.dataFlow.lang.ir.DataFlowIRProvider
 import org.jetbrains.kotlin.com.intellij.codeInspection.ex.InspectionElementsMerger
 import org.jetbrains.kotlin.com.intellij.codeInspection.lang.InspectionExtensionsFactory
 import org.jetbrains.kotlin.com.intellij.codeInspection.deadCode.DeprecatedEntryPoint
@@ -177,6 +188,16 @@ internal class LiveAnalysisServiceRegistrar(
 
   override fun registerApplicationServices(application: MockApplication) {
     PluginStructureProvider.registerApplicationServices(application, PLUGIN_PATH)
+    LiveBytecodeRegistryKeys.install()
+    installJavaAnnotationPackages(application)
+    application.registerService(ForcefulReparseModificationTracker::class.java)
+    CoreApplicationEnvironment.registerExtensionPoint(
+        application.extensionArea, BytecodeAnalysisSuppressor.EP_NAME, BytecodeAnalysisSuppressor::class.java,
+    )
+    application.registerService(GistManager::class.java, LiveCoreGistManager())
+    DataFlowIRProvider.EP_NAME.addExplicitExtension(
+        JavaLanguage.INSTANCE, JavaDataFlowIRProvider(), application,
+    )
     CoreApplicationEnvironment.registerExtensionPoint(
         application.extensionArea,
         LanguageFeatureProvider.EXTENSION_POINT_NAME,
@@ -532,6 +553,14 @@ internal class LiveAnalysisServiceRegistrar(
     override fun propertyChanged(event: PsiTreeChangeEvent) {}
   }
 
+  fun registerProjectFileIndex(project: MockProject) {
+    val projectFileIndex = LiveProjectFileIndex(project, projectContext, sourceRegistry)
+    project.picoContainer.unregisterComponent(ProjectFileIndex::class.java.name)
+    project.registerService(ProjectFileIndex::class.java, projectFileIndex)
+    project.picoContainer.unregisterComponent(FileIndexFacade::class.java.name)
+    project.registerService(FileIndexFacade::class.java, LiveFileIndexFacade(project, projectFileIndex))
+  }
+
   override fun registerProjectServices(project: MockProject) {
     PluginStructureProvider.registerProjectServices(project, PLUGIN_PATH)
     project.registerService(PsiNameHelper::class.java, PsiNameHelperImpl(project))
@@ -549,11 +578,7 @@ internal class LiveAnalysisServiceRegistrar(
     val workspaceModel = LiveWorkspaceModel(projectContext)
     project.picoContainer.unregisterComponent(WorkspaceModel::class.java.name)
     project.registerService(WorkspaceModel::class.java, workspaceModel)
-    val projectFileIndex = LiveProjectFileIndex(project, projectContext, sourceRegistry)
-    project.picoContainer.unregisterComponent(ProjectFileIndex::class.java.name)
-    project.registerService(ProjectFileIndex::class.java, projectFileIndex)
-    project.picoContainer.unregisterComponent(FileIndexFacade::class.java.name)
-    project.registerService(FileIndexFacade::class.java, LiveFileIndexFacade(project, projectFileIndex))
+    val projectFileIndex = ProjectFileIndexAccess.get(project)
     project.picoContainer.unregisterComponent(ProjectRootManager::class.java.name)
     project.registerService(ProjectRootManager::class.java, projectFileIndex.projectRootManager)
     project.picoContainer.unregisterComponent(ModuleManager::class.java.name)
@@ -566,16 +591,26 @@ internal class LiveAnalysisServiceRegistrar(
     fileBasedIndex.bind(project, projectFiles)
     val stubIndex = StubIndex.getInstance() as LiveStubIndex
     stubIndex.bind(project, projectFiles)
+    val bytecodeRoots = LiveLibraryBytecodeRoots(projectFileIndex.libraryClassRootPaths())
+    project.registerService(LiveLibraryBytecodeRoots::class.java, bytecodeRoots)
+    val annotationIndex = LiveJavaAnnotationIndex(project, projectFiles, sourceRegistry, bytecodeRoots)
+    project.registerService(LiveJavaAnnotationIndex::class.java, annotationIndex)
     Disposer.register(project, Disposable {
       fileBasedIndex.unbind(project)
       stubIndex.unbind(project)
       directInheritorsIndex.close()
+      annotationIndex.close()
+      bytecodeRoots.close()
       projectFiles.close()
     })
     project.picoContainer.unregisterComponent(ProjectRootModificationTracker::class.java.name)
     project.registerService(ProjectRootModificationTracker::class.java, object : ProjectRootModificationTracker() {
       override fun getModificationCount(): Long = projectFiles.modificationStamp
     })
+    project.registerService(JavaLibraryModificationTracker::class.java, JavaLibraryModificationTracker(project))
+    project.registerService(ConcurrencyAnnotationsManager::class.java)
+    project.registerService(NullableNotNullManager::class.java, NullableNotNullManagerImpl::class.java)
+    project.registerService(ProjectBytecodeAnalysis::class.java)
     project.registerService(PsiJavaModuleModificationTracker::class.java, PsiJavaModuleModificationTracker::class.java)
     KlsLogs.info("Kotlin Analysis file index registered: project={}, modules={}", System.identityHashCode(project), projectContext.modules.size)
     project.picoContainer.unregisterComponent(org.jetbrains.kotlin.analysis.api.platform.projectStructure.KaResolutionScopeProvider::class.java.name)

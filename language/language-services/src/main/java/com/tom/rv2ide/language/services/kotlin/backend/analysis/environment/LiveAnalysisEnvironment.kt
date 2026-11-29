@@ -25,6 +25,9 @@ import com.tom.rv2ide.language.services.kotlin.backend.analysis.live.LiveSourceF
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.live.LiveSourceFileRegistry
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.registrar.LiveAnalysisServiceRegistrar
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.registrar.LiveProjectFiles
+import com.tom.rv2ide.language.services.kotlin.backend.analysis.registrar.LiveLibraryBytecodeRoots
+import com.tom.rv2ide.progress.ICancelChecker
+import org.jetbrains.kotlin.com.intellij.java.library.JavaLibraryModificationTracker
 import org.jetbrains.kotlin.com.intellij.openapi.application.ApplicationManager
 
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.services.AnalysisPackagePartProviderFactory
@@ -230,6 +233,7 @@ val registrar = LiveAnalysisServiceRegistrar(
       ApplicationServiceRegistration.registerWithCustomRegistration(application, listOf(registrar)) {
         registrar.registerApplicationServices(application)
       }
+      registrar.registerProjectFileIndex(project)
 
       runtimeGraph = LiveAnalysisModuleGraph.build(projectContext.modules)
       binaryClassIndex = JvmClassIndex()
@@ -491,12 +495,27 @@ Disposer.dispose(disposable)
     }
   }
 
-  fun invalidateProjectFiles(vararg paths: Path) {
+  fun refreshChangedLibraryRoots(cancel: ICancelChecker) {
+    val roots = project.getService(LiveLibraryBytecodeRoots::class.java)
+    if (roots.changedRoots(cancel).isEmpty()) return
+    invalidateProjectFiles { roots.changedRoots(cancel) }
+  }
+
+  fun invalidateProjectFiles(vararg paths: Path) = invalidateProjectFiles {
+    paths.map { it.toAbsolutePath().normalize() }
+  }
+
+  private fun invalidateProjectFiles(selectPaths: () -> List<Path>) {
+    var libraryChanged = false
     ApplicationManager.getApplication().runWriteAction {
       project.analysisWrite {
+        val paths = selectPaths()
+        if (paths.isEmpty()) return@analysisWrite
         val files = project.getService(LiveProjectFiles::class.java)
         val beforeRevision = files.fileSetRevision
         val removedSnapshots = paths.sumOf { files.invalidate(it) }
+        libraryChanged = project.getService(LiveLibraryBytecodeRoots::class.java).invalidate(paths)
+        if (libraryChanged) JavaLibraryModificationTracker.incModificationCount(project)
         invalidateJavaPsiCaches(project)
         val java = paths.count { it.fileName?.toString()?.endsWith(".java", ignoreCase = true) == true }
         val kotlin = paths.count {
@@ -511,6 +530,7 @@ Disposer.dispose(disposable)
         )
       }
     }
+    if (libraryChanged) JavaDiagnosticsInterop.sourceChanged(javaDiagnosticsResolver)
   }
 
   internal fun modulePathFor(path: Path): String? {

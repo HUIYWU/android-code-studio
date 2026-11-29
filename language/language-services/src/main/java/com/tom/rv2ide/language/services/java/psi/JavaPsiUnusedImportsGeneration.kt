@@ -6,15 +6,19 @@ import com.tom.rv2ide.language.services.java.interop.JavaPsiTextEdit
 import com.tom.rv2ide.lsp.models.LineIndex
 import org.jetbrains.kotlin.com.intellij.codeInspection.SuppressionUtil
 import org.jetbrains.kotlin.com.intellij.openapi.util.TextRange
+import org.jetbrains.kotlin.com.intellij.psi.PsiComment
 import org.jetbrains.kotlin.com.intellij.psi.PsiImportStatementBase
 import org.jetbrains.kotlin.com.intellij.psi.PsiJavaFile
+import org.jetbrains.kotlin.com.intellij.psi.PsiWhiteSpace
 
 internal object JavaPsiUnusedImportsGeneration {
   fun generate(file: PsiJavaFile, params: JavaPsiRemoveUnusedImportsParams): List<JavaPsiTextEdit> {
     val ranges = ArrayList<TextRange>()
     JavaUnusedImportsInspection.inspect(file, params.cancelChecker) { inspection, descriptor ->
       val statement = requireNotNull(descriptor.psiElement) as PsiImportStatementBase
-      if (!SuppressionUtil.inspectionResultSuppressed(statement, inspection)) ranges += statement.textRange
+      if (!SuppressionUtil.inspectionResultSuppressed(statement, inspection)) {
+        ranges += statementRange(statement)
+      }
     }
     if (ranges.isEmpty()) return emptyList()
     val content = file.text
@@ -30,6 +34,17 @@ internal object JavaPsiUnusedImportsGeneration {
           start.line, start.column, end.line, end.column, "",
       )
     }
+  }
+
+  private fun statementRange(statement: PsiImportStatementBase): TextRange {
+    val range = statement.textRange
+    var last = statement.lastChild
+    var endOffset = range.endOffset
+    while (last is PsiComment || last is PsiWhiteSpace) {
+      endOffset -= last.textLength
+      last = last.prevSibling
+    }
+    return if (endOffset == range.endOffset) range else TextRange(range.startOffset, endOffset)
   }
 
   private fun removalRange(content: String, range: TextRange): TextRange {

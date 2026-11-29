@@ -60,6 +60,9 @@ internal class LiveJavaDiagnosticsResolver(
           guardWaitUs = (now - stageStartedAt) / 1_000L
           stageStartedAt = now
         }
+        stage = "library-refresh"
+        environment.refreshChangedLibraryRoots(cancelChecker)
+        if (trace) stageStartedAt = System.nanoTime()
         stage = "application-read-action"
         ApplicationManager.getApplication().runReadAction(Computable {
           if (trace) {

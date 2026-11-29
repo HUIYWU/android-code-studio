@@ -8,9 +8,11 @@ import org.jetbrains.kotlin.com.intellij.openapi.util.Computable
 import org.jetbrains.kotlin.com.intellij.openapi.util.TextRange
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.com.intellij.psi.PsiFile
+import org.jetbrains.kotlin.com.intellij.psi.PsiJavaFile
 import org.jetbrains.kotlin.com.intellij.psi.codeStyle.ChangedRangesInfo
 import org.jetbrains.kotlin.com.intellij.psi.codeStyle.CodeStyleManager
 import org.jetbrains.kotlin.com.intellij.psi.codeStyle.Indent
+import org.jetbrains.kotlin.com.intellij.psi.impl.source.codeStyle.CodeEditUtil
 import org.jetbrains.kotlin.com.intellij.util.ThrowableRunnable
 
 internal class AnalysisPsiReparseCodeStyleManager(
@@ -18,9 +20,15 @@ internal class AnalysisPsiReparseCodeStyleManager(
 ) : CodeStyleManager() {
   override fun getProject(): Project = project
 
-  override fun reformat(element: PsiElement): PsiElement = unsupported()
+  override fun reformat(element: PsiElement): PsiElement = reformat(element, false)
 
-  override fun reformat(element: PsiElement, canChangeWhiteSpacesOnly: Boolean): PsiElement = unsupported()
+  override fun reformat(element: PsiElement, canChangeWhiteSpacesOnly: Boolean): PsiElement {
+    val file = element.containingFile
+    if (file is PsiJavaFile && !file.isPhysical && element.node?.let(CodeEditUtil::isNodeGenerated) == true) {
+      return element
+    }
+    return unsupported()
+  }
 
   override fun reformatRange(element: PsiElement, startOffset: Int, endOffset: Int): PsiElement = unsupported()
 

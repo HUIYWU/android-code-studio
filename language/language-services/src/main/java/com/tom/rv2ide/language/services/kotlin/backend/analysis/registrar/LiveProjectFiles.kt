@@ -71,6 +71,9 @@ internal class LiveProjectFiles(
   private val libraryRoots = context.modules.flatMap { module ->
     module.binaryRoots + module.bootClasspaths + module.libraryAttachments.flatMap { it.binaryPaths + it.sourcePaths }
   }.map { it.toAbsolutePath().normalize() }.distinct()
+  private val javaSourceRoots = context.modules.flatMap { module ->
+    module.sourceRoots + module.libraryAttachments.flatMap { it.sourcePaths }
+  }.map { it.toAbsolutePath().normalize() }.distinct()
   private val snapshots = HashMap<Path, Snapshot>()
   private val revision = AtomicLong()
   private var closed = false
@@ -109,6 +112,9 @@ internal class LiveProjectFiles(
       processor: Processor<in VirtualFile>,
   ): Boolean = process(scope, names, null, null, processor)
 
+  fun processJavaSourceFiles(processor: Processor<in VirtualFile>): Boolean =
+      process(null, null, null, null, processor, javaSourcesOnly = true)
+
   fun processJavaFilesWithJvmName(
       scope: GlobalSearchScope,
       name: String,
@@ -128,16 +134,22 @@ internal class LiveProjectFiles(
       javaJvmName: String?,
       stats: ProcessStats?,
       processor: Processor<in VirtualFile>,
+      javaSourcesOnly: Boolean = false,
   ): Boolean {
     val timeFiles = stats?.timeFiles == true
     val active = registry.virtualFilesSnapshot()
     val seen = HashSet<Entry>()
-    val roots = if (scope == null || scope.isSearchInLibraries()) contentRoots + libraryRoots else contentRoots
+    val roots = when {
+      javaSourcesOnly -> javaSourceRoots
+      scope == null || scope.isSearchInLibraries() -> contentRoots + libraryRoots
+      else -> contentRoots
+    }
     stats?.roots = roots.size
     for (root in roots) {
       ProgressManager.checkCanceled()
       val snapshot = snapshot(root, stats)
       val groups = when {
+        javaSourcesOnly -> snapshot.javaByJvmName.values
         javaJvmName != null -> listOfNotNull(snapshot.javaByJvmName[javaJvmName])
         names != null -> names.mapNotNull(snapshot.byName::get)
         else -> snapshot.byName.values
@@ -183,6 +195,7 @@ internal class LiveProjectFiles(
     }
     for ((path, file) in active) {
       ProgressManager.checkCanceled()
+      if (javaSourcesOnly && file.fileType != JavaFileType.INSTANCE) continue
       if (names != null && path.fileName.toString() !in names) continue
       if (javaJvmName != null && (!file.name.endsWith(".java", ignoreCase = true) ||
           JavaImplicitClassUtil.getJvmName(file.name) != javaJvmName)) continue

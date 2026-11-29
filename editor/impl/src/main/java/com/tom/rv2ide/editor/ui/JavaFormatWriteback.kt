@@ -90,13 +90,12 @@ internal fun planJavaFormatEdits(source: String, result: CodeFormatResult): Java
   return JavaFormatEditPlan(edits, merges)
 }
 
-internal fun applyJavaFormatEdits(content: Content, plan: JavaFormatEditPlan): Int {
+internal fun applyJavaFormatEdits(content: Content, plan: JavaFormatEditPlan) {
   val cursor = if (plan.merges.isNotEmpty() && content.isCursorCreated) content.cursor else null
   val left = cursor?.left ?: -1
   val right = cursor?.right ?: -1
   var index = 0
   var mergeIndex = 0
-  var replacements = 0
   content.beginBatchEdit()
   try {
     while (index < plan.edits.size) {
@@ -114,12 +113,10 @@ internal fun applyJavaFormatEdits(content: Content, plan: JavaFormatEditPlan): I
         plan.edits[index++]
       }
       content.replace(edit.start, edit.end, edit.newText)
-      replacements++
     }
   } finally {
     content.endBatchEdit()
   }
-  return replacements
 }
 
 private fun replayEventCount(removed: Int, inserted: Int): Int =

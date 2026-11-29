@@ -134,10 +134,16 @@ internal class LiveStubIndex : StubIndex() {
       indexKey: StubIndexKey<Key, Psi>, key: Key, project: Project, scope: GlobalSearchScope?,
       idFilter: IdFilter?, requiredClass: Class<Psi>, processor: Processor<in Psi>, stats: QueryStats?,
   ): Boolean {
-    requireSupported(indexKey)
     if (idFilter != null) {
       throw UnsupportedOperationException("Analysis stub index does not support IdFilter")
     }
+    if (indexKey === JavaStubIndexKeys.ANNOTATIONS) {
+      val index = project.getService(LiveJavaAnnotationIndex::class.java)
+      return index.process(key as String, scope, Processor { annotation ->
+        !requiredClass.isInstance(annotation) || processor.process(requiredClass.cast(annotation))
+      }).also { if (stats != null) stats.processCompleted = it }
+    }
+    requireSupported(indexKey)
     val methodName = key as? String ?: return true
     if (indexKey === JavaStubIndexKeys.CLASS_SHORT_NAMES) {
       val index = classes(project)

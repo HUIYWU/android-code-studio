@@ -2,12 +2,18 @@ package com.tom.rv2ide.language.services.kotlin.backend.analysis.registrar
 
 import com.tom.rv2ide.common.logging.IdeLogConfig
 import com.tom.rv2ide.language.services.kotlin.logging.KlsLogs
+import java.lang.ref.SoftReference
 import java.lang.ref.WeakReference
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
+import org.jetbrains.kotlin.com.intellij.codeInspection.bytecodeAnalysis.BytecodeAnalysisIndex
+import org.jetbrains.kotlin.com.intellij.codeInspection.bytecodeAnalysis.HMember
+import org.jetbrains.kotlin.com.intellij.codeInspection.bytecodeAnalysis.ownerHash
+import org.jetbrains.kotlin.com.intellij.psi.search.ProjectScope
 import org.jetbrains.kotlin.com.intellij.openapi.fileTypes.FileType
+import org.jetbrains.kotlin.com.intellij.psi.search.impl.VirtualFileEnumeration
 import org.jetbrains.kotlin.com.intellij.openapi.vfs.local.CoreLocalVirtualFile
 import org.jetbrains.kotlin.com.intellij.openapi.fileEditor.FileDocumentManager
 import org.jetbrains.kotlin.com.intellij.openapi.progress.ProgressIndicator
@@ -161,6 +167,12 @@ internal class LiveFileBasedIndex : FileBasedIndex() {
   private fun snapshotKey(files: LiveProjectFiles, file: VirtualFile): Any {
     files.activePath(file)?.let { return ActiveKey(it) }
     return if (file is CoreLocalVirtualFile) Path.of(file.path).toAbsolutePath().normalize() else file
+  }
+  private val bytecodeIndex by lazy { BytecodeAnalysisIndex() }
+  private val bytecodeIndexer by lazy { bytecodeIndex.indexer }
+  private val bytecodeInputFilter by lazy { bytecodeIndex.inputFilter as FileBasedIndex.FileTypeSpecificInputFilter }
+  private val bytecodeFileTypes by lazy {
+    buildSet<FileType> { bytecodeInputFilter.registerFileTypesUsedForIndexing { add(it) } }
   }
   private val idExtension by lazy { IdIndex() }
   private val idInputFilter by lazy { idExtension.inputFilter as ProjectSpecificInputFilter }
@@ -631,8 +643,36 @@ internal class LiveFileBasedIndex : FileBasedIndex() {
   }
 
   override fun <K, V> getContainingFiles(indexId: ID<K, V>, dataKey: K & Any, filter: GlobalSearchScope): Collection<VirtualFile> {
+    if (dataKey is HMember && indexId == bytecodeIndex.name) return bytecodeContainingFiles(dataKey, filter)
     val result = ArrayList<VirtualFile>()
     process(indexId, filter, listOf(dataKey), Processor { result.add(it); true })
+    return result
+  }
+
+  private val libraryMemberKeys = org.jetbrains.kotlin.com.intellij.openapi.util.Key.create<SoftReference<Set<HMember>>>("acs.library.bytecode.members")
+
+  private fun bytecodeContainingFiles(key: HMember, scope: GlobalSearchScope): Collection<VirtualFile> {
+    ProgressManager.checkCanceled()
+    val project = requireNotNull(scope.project) { "Analysis bytecode index requires a project" }
+    val files = checkNotNull(projects[project]) { "Analysis project file set is not registered" }
+    val libraryScope = scope === ProjectScope.getLibrariesScope(project)
+    val candidates = if (libraryScope) {
+      project.getService(LiveLibraryBytecodeRoots::class.java).candidates(key.ownerHash())
+    } else {
+      VirtualFileEnumeration.extract(scope)?.filesIfCollection
+          ?: throw UnsupportedOperationException("Analysis bytecode index requires the project libraries or an enumerable file scope")
+    }
+    val result = LinkedHashSet<VirtualFile>()
+    for (file in candidates) {
+      ProgressManager.checkCanceled()
+      if (!file.isValid || file.isDirectory || file.fileType !in bytecodeFileTypes) continue
+      if (!scope.contains(file) || (!libraryScope && !files.contains(file)) || !bytecodeInputFilter.acceptInput(file)) continue
+      val cached = if (libraryScope) file.getUserData(libraryMemberKeys)?.get() else null
+      val keys = cached ?: bytecodeIndexer.map(FileContentImpl.createByFile(file, project)).keys.also {
+        if (libraryScope) file.putUserData(libraryMemberKeys, SoftReference<Set<HMember>>(it))
+      }
+      if (key in keys) result.add(file)
+    }
     return result
   }
 

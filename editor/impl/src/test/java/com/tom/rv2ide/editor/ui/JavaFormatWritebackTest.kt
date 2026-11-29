@@ -29,7 +29,10 @@ class JavaFormatWritebackTest {
     )
     assertEquals(listOf(second, first), plan.edits.map { it.start })
 
-    assertEquals(1, applyJavaFormatEdits(content, plan))
+    val counter = MutationCounter()
+    content.addContentListener(counter)
+    applyJavaFormatEdits(content, plan)
+    assertEquals(1, counter.replacements)
 
     assertEquals("class Sample {\r\n    int first = 1;\r\n    int second = 2;\r\n}\r\n", content.toString())
     content.undo()
@@ -82,7 +85,8 @@ class JavaFormatWritebackTest {
     content.addContentListener(counter)
     val expected = "int value =1 +2 *3;\r\n${middle}int other =4;\r\n"
 
-    assertEquals(2, applyJavaFormatEdits(content, plan))
+    applyJavaFormatEdits(content, plan)
+    assertEquals(2, counter.replacements)
     assertEquals(expected, content.toString())
     assertEquals(3, counter.events)
 
@@ -104,11 +108,14 @@ class JavaFormatWritebackTest {
     val selections = listOf(Triple(7, 13, 3), Triple(1, 7, 3), Triple(3, 3, 3), Triple(11, 11, 3), Triple(1, 13, 1))
     for ((left, right, replacements) in selections) {
       val content = Content(source)
+      val counter = MutationCounter()
+      content.addContentListener(counter)
       val cursor = content.cursor
       cursor.setLeft(0, left)
       cursor.setRight(0, right)
 
-      assertEquals(replacements, applyJavaFormatEdits(content, plan))
+      applyJavaFormatEdits(content, plan)
+      assertEquals(replacements, counter.replacements)
       assertEquals("abc +def +ghi +jkl", content.toString())
       assertEquals(left + offsets.count { it <= left }, cursor.left)
       assertEquals(right + offsets.count { it <= right }, cursor.right)
@@ -141,8 +148,11 @@ class JavaFormatWritebackTest {
 
   private class MutationCounter : ContentListener {
     var events = 0
+    var replacements = 0
 
-    override fun beforeReplace(content: Content) = Unit
+    override fun beforeReplace(content: Content) {
+      replacements++
+    }
 
     override fun afterInsert(
         content: Content, startLine: Int, startColumn: Int, endLine: Int, endColumn: Int, insertedContent: CharSequence,

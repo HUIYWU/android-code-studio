@@ -3,12 +3,14 @@ package com.tom.rv2ide.language.services.java.psi
 import com.tom.rv2ide.app.BaseApplication
 import com.tom.rv2ide.language.services.java.diagnostics.JavaDiagnosticsInterop
 import com.tom.rv2ide.language.services.java.diagnostics.JavaUnusedSymbolDiagnostic
+import com.tom.rv2ide.language.services.java.diagnostics.JavaUnusedSymbolDiagnostic.DeclarationKind
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.KotlinAnalysisTestSupport.fixturePath
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.KotlinAnalysisTestSupport.runAnalysis
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.KotlinAnalysisTestSupport.withRuntime
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.KotlinAnalysisTestSupport.withWorkspace
 import com.tom.rv2ide.lsp.models.DiagnosticItem
 import com.tom.rv2ide.lsp.models.DiagnosticSeverity
+import com.tom.rv2ide.lsp.models.LineIndex
 import com.tom.rv2ide.models.Range
 import com.tom.rv2ide.progress.ICancelChecker
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.KotlinAnalysisTestSupport
@@ -17,6 +19,7 @@ import com.tom.rv2ide.language.services.kotlin.backend.analysis.environment.anal
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.scheduler.AnalysisApiGuard
 import com.tom.rv2ide.language.services.kotlin.classpath.KotlinProjectClasspathProvider
 import org.jetbrains.kotlin.com.intellij.codeInsight.MetaAnnotationUtil
+import org.jetbrains.kotlin.com.intellij.codeInsight.daemon.JavaErrorBundle
 import org.jetbrains.kotlin.com.intellij.codeInspection.deadCode.UnusedDeclarationInspectionBase
 import org.jetbrains.kotlin.com.intellij.lang.java.JavaLanguage
 import org.jetbrains.kotlin.com.intellij.openapi.application.ApplicationManager
@@ -125,6 +128,95 @@ class JavaPsiUnusedSymbolCapabilityTest {
           assertEquals(JavaDiagnosticsInterop.Result.Unavailable, runAnalysis {
             JavaDiagnosticsInterop.diagnostics(path, ICancelChecker.NOOP, 1, 1301L)
           })
+          assertEquals(disk, Files.readAllBytes(path).decodeToString())
+        }
+      } finally {
+        closeDocument(path)
+        if (previousDisk == null) Files.deleteIfExists(path) else Files.write(path, previousDisk)
+      }
+    }
+  }
+
+  @Test
+  fun officialUnusedLocalBindingsRefreshAcrossEdits() {
+    withWorkspace {
+      val path = fixturePath("app/src/main/java/com/tom/rv2ide/testing/kotlinfixture/app/JavaPsiLocalUnusedBranches.java")
+      val disk = "package com.tom.rv2ide.testing.kotlinfixture.app;\nclass JavaPsiLocalUnusedBranches {}"
+      val previousDisk = if (Files.exists(path)) Files.readAllBytes(path) else null
+      val content = """
+          package com.tom.rv2ide.testing.kotlinfixture.app;
+
+          class JavaPsiLocalUnusedBranches {
+            void exercise(String[] values, Object candidate) throws java.io.IOException {
+              for (String deadItem : values) {
+                System.out.println(1);
+              }
+              for (String usedItem : values) {
+                System.out.println(usedItem);
+              }
+              for (String ignoredItem : values) {
+                System.out.println(3);
+              }
+              if (candidate instanceof String deadPattern) {
+                System.out.println(2);
+              }
+              if (candidate instanceof CharSequence usedPattern) {
+                System.out.println(usedPattern.length());
+              }
+              try (java.io.Reader deadResource = new java.io.StringReader("first");
+                   java.io.Reader usedResource = new java.io.StringReader("second")) {
+                System.out.println(usedResource.read());
+              }
+            }
+          }
+      """.trimIndent()
+      val expected = listOf(
+          Triple("deadItem", DeclarationKind.PARAMETER, "parameter.is.not.used"),
+          Triple("deadPattern", DeclarationKind.PATTERN_VARIABLE, "pattern.variable.is.not.used"),
+          Triple("deadResource", DeclarationKind.RESOURCE_VARIABLE, "local.variable.is.never.used"),
+      )
+      try {
+        Files.write(path, disk.toByteArray())
+        openDocument(path, content, version = 1, revision = 3001L)
+        withRuntime(workspace) { runtime ->
+          fun diagnostics(version: Int, revision: Long) = runAnalysis {
+            JavaDiagnosticsInterop.diagnostics(path, ICancelChecker.NOOP, version, revision)
+          }
+          fun warnings(version: Int, revision: Long): List<DiagnosticItem> {
+            val items = when (val result = diagnostics(version, revision)) {
+              is JavaDiagnosticsInterop.Result.Success -> result.diagnostics
+              JavaDiagnosticsInterop.Result.Unavailable -> error("shared Java diagnostics unavailable")
+              is JavaDiagnosticsInterop.Result.Failure -> throw result.error
+            }
+            assertEquals(emptyList<DiagnosticItem>(), items.filter { it.severity == DiagnosticSeverity.ERROR })
+            return items.filter { it.code == JavaUnusedSymbolDiagnostic.CODE }
+          }
+
+          runAnalysis { runtime.onFileOpened(path) }
+          val initial = warnings(1, 3001L)
+          val targets = initial.map { requireNotNull(JavaUnusedSymbolDiagnostic.from(it)) }
+          assertEquals(expected.map { it.first to it.second }, targets.map { it.name to it.declarationKind })
+          val index = LineIndex.from(content)
+          expected.forEachIndexed { i, (name, _, messageKey) ->
+            val start = content.indexOf(name)
+            val end = start + name.length
+            val target = targets[i]
+            assertEquals(JavaErrorBundle.message(messageKey, name), initial[i].message)
+            assertEquals(Range(index.indexToPosition(start), index.indexToPosition(end)), initial[i].range)
+            assertEquals(path.normalize(), target.file)
+            assertEquals(1, target.documentVersion)
+            assertEquals(3001L, target.documentRevision)
+            assertEquals(start, target.highlightStart)
+            assertEquals(end, target.highlightEnd)
+          }
+
+          val edited = content.replace("println(1)", "println(deadItem)")
+              .replace("println(2)", "println(deadPattern)")
+              .replace("println(usedResource.read())", "println(usedResource.read() + deadResource.read())")
+          changeDocument(path, content, edited, version = 2, revision = 3002L)
+          runAnalysis { runtime.onFileContentChanged(path) }
+          assertEquals(emptyList<DiagnosticItem>(), warnings(2, 3002L))
+          assertEquals(JavaDiagnosticsInterop.Result.Unavailable, diagnostics(1, 3001L))
           assertEquals(disk, Files.readAllBytes(path).decodeToString())
         }
       } finally {

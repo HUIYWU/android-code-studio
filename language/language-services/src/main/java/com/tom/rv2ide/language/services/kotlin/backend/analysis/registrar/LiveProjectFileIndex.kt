@@ -132,6 +132,8 @@ internal class LiveProjectFileIndex(
 
   fun moduleForPath(path: String): LiveProjectModule? = modulesByPath[path]
 
+  fun libraryClassRootPaths(): List<Path> = libraryClassRoots.entries.map { it.normalizedPath }.distinct()
+
   fun contentRootFiles(): List<VirtualFile> = contentRoots.entries.mapNotNull { analysisRootVirtualFile(it.path) }
 
   fun sourceRootFiles(): List<VirtualFile> = sourceRoots.entries.mapNotNull { analysisRootVirtualFile(it.path) }.distinct()
