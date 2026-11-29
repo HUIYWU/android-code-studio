@@ -17,8 +17,6 @@
 
 package com.tom.rv2ide.plugins.tasks.internal;
 
-import com.google.common.collect.ImmutableList;
-import com.google.common.io.ByteStreams;
 import org.gradle.api.GradleException;
 import org.gradle.api.NonNullApi;
 import org.gradle.api.UncheckedIOException;
@@ -39,6 +37,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URL;
 import java.nio.file.Files;
+import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
 
@@ -116,7 +115,7 @@ public class WrapperGenerator {
       throw new GradleException("Cannot locate wrapper JAR resource.");
     }
     try (InputStream in = jarFileSource.openStream(); OutputStream out = Files.newOutputStream(destination.toPath())) {
-      ByteStreams.copy(in, out);
+      in.transferTo(out);
     } catch (IOException e) {
       throw new UncheckedIOException("Failed to write wrapper JAR to " + destination, e);
     }
@@ -131,7 +130,7 @@ public class WrapperGenerator {
     generator.setExitEnvironmentVar("GRADLE_EXIT_CONSOLE");
     generator.setAppNameSystemProperty("org.gradle.appname");
     generator.setScriptRelPath(unixScript.getName());
-    generator.setDefaultJvmOpts(ImmutableList.of("-Xmx64m", "-Xms64m"));
+    generator.setDefaultJvmOpts(List.of("-Xmx64m", "-Xms64m"));
     generator.generateUnixScript(unixScript);
     generator.generateWindowsScript(batchScript);
   }

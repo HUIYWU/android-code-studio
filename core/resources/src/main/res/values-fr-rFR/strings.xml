@@ -197,8 +197,8 @@ Dernier projet ouvert : \n%s</string>
   <string name="msg_file_tree">Fichiers</string>
   <string name="hint_attr_value">Attribute value</string>
   <string name="title_format_code">Formater code</string>
-  <string name="idepref_java_useGoogleStyle_title">Style de formatage Java de Google</string>
-  <string name="idepref_java_useGoogleStyle_summary">Utiliser le style de formatage Java de Google.</string>
+  <string name="idepref_java_googleImportOrder_title">Utiliser l\'ordre Google pour les imports Java</string>
+  <string name="idepref_java_googleImportOrder_summary">Lors de l\'organisation des imports Java, utiliser l\'ordre Google plutôt que l\'ordre AOSP.</string>
   <string name="idepref_visiblePassword_title">Suggestions de mot de passe</string>
   <string name="idepref_visiblePassword_summary">À utiliser pour l\'indicateur de type d\'entrée de mot de passe visible dans l\'éditeur. Cela garantit qu\'aucune suggestion n\'est proposée par le clavier.</string>
   <string name="previous">Précédent</string>

@@ -28,6 +28,8 @@ import com.tom.rv2ide.eventbus.events.file.FileRenameEvent
 import com.tom.rv2ide.language.compiler.javac.fs.CacheFSInfoSingleton
 import com.tom.rv2ide.language.compiler.javac.fs.CachingJarFileSystemProvider.clearCache
 import com.tom.rv2ide.language.compiler.javac.fs.CachingJarFileSystemProvider.clearCachesForPaths
+import com.tom.rv2ide.language.services.java.formatting.StandaloneJavaFormatter
+import com.tom.rv2ide.language.services.kotlin.backend.KotlinBackendFactory
 import com.tom.rv2ide.lsp.api.ILanguageClient
 import com.tom.rv2ide.lsp.api.ILanguageServer
 import com.tom.rv2ide.lsp.api.IServerSettings
@@ -38,7 +40,6 @@ import com.tom.rv2ide.language.services.java.compiler.SourceFileManager
 import com.tom.rv2ide.language.services.java.interop.JavaPsiServiceInterop
 import com.tom.rv2ide.language.services.java.kotlin.KotlinClassOutputProvider
 import com.tom.rv2ide.language.services.java.models.JavaServerSettings
-import com.tom.rv2ide.language.services.java.providers.CodeFormatProvider
 import com.tom.rv2ide.language.services.java.providers.CompletionProvider
 import com.tom.rv2ide.language.services.java.providers.DefinitionProvider
 import com.tom.rv2ide.language.services.java.diagnostics.DiagnosticsAttempt
@@ -68,6 +69,7 @@ import com.tom.rv2ide.lsp.models.DiagnosticResult
 import com.tom.rv2ide.lsp.models.ExpandSelectionParams
 import com.tom.rv2ide.lsp.models.FailureType
 import com.tom.rv2ide.lsp.models.FormatCodeParams
+import com.tom.rv2ide.lsp.models.IndexedTextEdit
 import com.tom.rv2ide.lsp.models.LSPFailure
 import com.tom.rv2ide.lsp.models.ReferenceParams
 import com.tom.rv2ide.lsp.models.ReferenceResult
@@ -75,6 +77,7 @@ import com.tom.rv2ide.lsp.models.SignatureHelp
 import com.tom.rv2ide.lsp.models.SignatureHelpParams
 import com.tom.rv2ide.lsp.util.LSPEditorActions
 import com.tom.rv2ide.models.Range
+import com.tom.rv2ide.progress.ICancelChecker
 import com.tom.rv2ide.projects.FileManager
 import com.tom.rv2ide.projects.FileManager.getActiveDocumentCount
 import com.tom.rv2ide.projects.IProjectManager.Companion.getInstance
@@ -145,6 +148,11 @@ class JavaLanguageServer : ILanguageServer {
     private const val RETRY_DELAY_MS = 150L
     private const val HEAVY_COMPOSITE_IDLE_EVICTION_MS = 5 * 60_000L
     private val log = LoggerFactory.getLogger(JavaLanguageServer::class.java)
+    private val intellijFormatter by lazy {
+      val application = checkNotNull(BaseApplication.getBaseInstance())
+      KotlinBackendFactory.initializeAnalysisPaths(application)
+      StandaloneJavaFormatter(application.applicationInfo.sourceDir)
+    }
   }
 
   init {
@@ -755,8 +763,11 @@ class JavaLanguageServer : ILanguageServer {
   }
 
   override fun formatCode(params: FormatCodeParams?): CodeFormatResult {
-    return CodeFormatProvider(settings).format(params)
+    return params?.let { intellijFormatter.formatEdits(it) } ?: CodeFormatResult.NONE
   }
+
+  internal fun organizeImports(source: String, googleOrder: Boolean, cancelChecker: ICancelChecker): IndexedTextEdit? =
+      intellijFormatter.organizeImports(source, googleOrder, cancelChecker)
 
   override fun handleFailure(failure: LSPFailure?): Boolean {
     return when (failure!!.type) {

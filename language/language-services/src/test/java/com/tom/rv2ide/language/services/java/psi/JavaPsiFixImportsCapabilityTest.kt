@@ -4,6 +4,7 @@ import com.tom.rv2ide.app.BaseApplication
 import com.tom.rv2ide.language.services.java.diagnostics.JavaDiagnosticsInterop
 import com.tom.rv2ide.language.services.java.interop.JavaPsiFixImportsParams
 import com.tom.rv2ide.language.services.java.interop.JavaPsiGenerateImportsParams
+import com.tom.rv2ide.language.services.java.interop.JavaPsiRemoveUnusedImportsParams
 import com.tom.rv2ide.language.services.java.interop.JavaPsiServiceInterop
 import com.tom.rv2ide.language.services.java.interop.JavaPsiTextEdit
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.KotlinAnalysisTestSupport.fixturePath
@@ -328,6 +329,28 @@ class JavaPsiFixImportsCapabilityTest {
           assertNoErrorsAfter(edits)
         }
       }
+    }
+  }
+
+  @Test
+  fun removesOnlyUnusedImportsFromTheActiveSnapshot() {
+    val text = """
+        package fixture.consumer;
+        import java.util.List; // keep
+        import java.util.Map;
+        import java.util.Set;
+        class FixImportsSubject { List<String> values; }
+    """.trimIndent()
+    withCase(text) {
+      val params = JavaPsiRemoveUnusedImportsParams(path, version, revision, ICancelChecker.NOOP)
+      val edits = requireNotNull(runAnalysis { JavaPsiServiceInterop.removeUnusedImports(params) })
+      assertEquals(2, edits.size)
+      assertTrue(edits.all { it.file == path && it.documentVersion == version && it.documentRevision == revision })
+      val fixed = apply(text, edits)
+      assertEquals(text.replace("import java.util.Map;\nimport java.util.Set;\n", ""), fixed)
+      update(fixed)
+      assertNull(runAnalysis { JavaPsiServiceInterop.removeUnusedImports(params) })
+      assertNoErrors()
     }
   }
 

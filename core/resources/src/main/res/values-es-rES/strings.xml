@@ -196,8 +196,8 @@
   <string name="msg_file_tree">Archivos</string>
   <string name="hint_attr_value">Attribute value</string>
   <string name="title_format_code">Formatear el código</string>
-  <string name="idepref_java_useGoogleStyle_title">Usar formato de código de estilo Java de Google</string>
-  <string name="idepref_java_useGoogleStyle_summary">Utilice la configuración de formato de código de estilo Java de Google para formatear el código fuente de Java.</string>
+  <string name="idepref_java_googleImportOrder_title">Usar el orden de Google para las importaciones de Java</string>
+  <string name="idepref_java_googleImportOrder_summary">Al organizar las importaciones de Java, usar el orden de Google en lugar del de AOSP.</string>
   <string name="idepref_visiblePassword_title">Marcador de contraseña visible</string>
   <string name="idepref_visiblePassword_summary">Usar para el marcador de tipo de entrada de contraseña visible en el editor. Esto asegura que no hay sugerencias propuestas por el teclado.</string>
   <string name="previous">Anterior</string>

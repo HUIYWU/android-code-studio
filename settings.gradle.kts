@@ -37,7 +37,6 @@ dependencyResolutionManagement {
     "build-deps" to arrayOf(
       "appintro",
       "fuzzysearch",
-      "google-java-format",
       "java-compiler",
       "javac",
       "javapoet",

@@ -37,6 +37,13 @@ kapt {
     }
 }
 
+tasks.withType<Test>().configureEach {
+  val home = System.getenv("HOME")
+  val hostNativeLibraryDir =
+      rootProject.file("$home/usr/jvm-test-lib").absoluteFile
+  systemProperty("java.library.path", hostNativeLibraryDir.absolutePath)
+}
+
 dependencies {
     ksp(projects.annotation.processorsKsp)
     kapt(projects.annotation.processors)
@@ -79,4 +86,6 @@ dependencies {
     implementation(projects.utilities.shared)
     implementation(projects.xml.lsp)
 
+    testImplementation(libs.tests.junit)
+    testImplementation(libs.tests.robolectric)
 }

@@ -34,7 +34,7 @@ internal class JavaCodeConfigurations(
 ) : IPreferenceGroup() {
 
   init {
-    addPreference(GoogleCodeStyle())
+    addPreference(GoogleImportOrder())
     addPreference(JavaModernDiagnosticsEnabled())
 
   }
@@ -42,15 +42,15 @@ internal class JavaCodeConfigurations(
 
 /** @author Akash Yadav */
 @Parcelize
-private class GoogleCodeStyle(
-    override val key: String = JavaPreferences.GOOGLE_CODE_STYLE,
-    override val title: Int = string.idepref_java_useGoogleStyle_title,
-    override val summary: Int? = string.idepref_java_useGoogleStyle_summary,
+private class GoogleImportOrder(
+    override val key: String = JavaPreferences.GOOGLE_IMPORT_ORDER,
+    override val title: Int = string.idepref_java_googleImportOrder_title,
+    override val summary: Int? = string.idepref_java_googleImportOrder_summary,
     override val icon: Int? = drawable.ic_format_code,
 ) :
     SwitchPreference(
-        getValue = JavaPreferences::googleCodeStyle::get,
-        setValue = JavaPreferences::googleCodeStyle::set,
+        getValue = JavaPreferences::googleImportOrder::get,
+        setValue = JavaPreferences::googleImportOrder::set,
     )
 
 @Parcelize

@@ -95,7 +95,6 @@ import org.jetbrains.kotlin.asJava.finder.JavaElementFinder
 import org.jetbrains.kotlin.com.intellij.codeInsight.CustomExceptionHandler
 import org.jetbrains.kotlin.com.intellij.core.CoreApplicationEnvironment
 import org.jetbrains.kotlin.com.intellij.mock.MockApplication
-import org.jetbrains.kotlin.com.intellij.openapi.editor.Document
 import org.jetbrains.kotlin.com.intellij.openapi.editor.impl.DocumentWriteAccessGuard
 import org.jetbrains.kotlin.com.intellij.mock.MockProject
 import org.jetbrains.kotlin.com.intellij.openapi.Disposable
@@ -378,7 +377,7 @@ internal class LiveAnalysisServiceRegistrar(
     CoreApplicationEnvironment.registerExtensionPoint(
         application.extensionArea,
         DocumentWriteAccessGuard.EP_NAME,
-        AnalysisDocumentWriteAccessGuard::class.java,
+        DocumentWriteAccessGuard::class.java,
     )
     // TODO(ACS-ANALYSIS-EXPERIMENT): Validate checked-exception diagnostics and throws/catch handling on device.
     CoreApplicationEnvironment.registerExtensionPoint(
@@ -508,11 +507,6 @@ internal class LiveAnalysisServiceRegistrar(
         PsiAugmentProvider.EP_NAME.name,
         listOf(JShellPsiAugmentProvider::class.java.name, RecordAugmentProvider::class.java.name),
     )
-  }
-
-  @Suppress("UnstableApiUsage")
-  private class AnalysisDocumentWriteAccessGuard : DocumentWriteAccessGuard() {
-    override fun isWritable(document: Document): Result = success()
   }
 
   override fun registerProjectExtensionPoints(project: MockProject) {

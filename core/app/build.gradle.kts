@@ -65,9 +65,6 @@ android {
     applicationId = BuildConfig.packageName
     vectorDrawables.useSupportLibrary = true
   }
-  
-  experimentalProperties["android.experimental.enableGlobalSynthetics"] = true
-  
 
   signingConfigs {
       create("common") {

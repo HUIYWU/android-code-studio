@@ -79,7 +79,7 @@ object KotlinBackendFactory {
   }
 
   @Synchronized
-  private fun initializeAnalysisPaths(context: Context) {
+  internal fun initializeAnalysisPaths(context: Context) {
     val home = File(context.filesDir, "kotlin-analysis")
     val config = File(home, "config")
     val system = File(home, "system")

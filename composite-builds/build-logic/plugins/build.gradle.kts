@@ -46,9 +46,7 @@ dependencies {
   implementation(libs.common.jkotlin)
   implementation(libs.common.antlr4)
   implementation(libs.google.gson)
-  implementation(libs.google.java.format)
 }
-
 gradlePlugin {
   plugins {
     create("com.tom.rv2ide.build") {

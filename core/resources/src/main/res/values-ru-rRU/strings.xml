@@ -196,8 +196,8 @@
   <string name="msg_file_tree">Дерево файлов</string>
   <string name="hint_attr_value">Значение атрибута</string>
   <string name="title_format_code">Форматирование кода</string>
-  <string name="idepref_java_useGoogleStyle_title">Используйте форматирование кода в стиле Google Java</string>
-  <string name="idepref_java_useGoogleStyle_summary">Используйте конфигурацию форматирования кода в стиле Google Java для форматирования исходного кода Java.</string>
+  <string name="idepref_java_googleImportOrder_title">Использовать порядок Google для импортов Java</string>
+  <string name="idepref_java_googleImportOrder_summary">При упорядочивании импортов Java использовать порядок Google вместо порядка AOSP.</string>
   <string name="idepref_visiblePassword_title">Флаг видимого пароля</string>
   <string name="idepref_visiblePassword_summary">Используйте флаг видимого типа ввода пароля в редакторе. Это гарантирует, что программная клавиатура не предложит никаких предложений.</string>
   <string name="previous">Назад</string>

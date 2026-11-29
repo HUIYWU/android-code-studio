@@ -196,8 +196,8 @@
   <string name="msg_file_tree">Arbore de fișiere</string>
   <string name="hint_attr_value">Valoarea atributului</string>
   <string name="title_format_code">Formatarea codului</string>
-  <string name="idepref_java_useGoogleStyle_title">Utilizarea formatării codului Stil Java Google</string>
-  <string name="idepref_java_useGoogleStyle_summary">Utilizați configurația de formatare a codului Stil Java Google pentru formatarea codului sursă Java.</string>
+  <string name="idepref_java_googleImportOrder_title">Folosiți ordinea Google pentru importurile Java</string>
+  <string name="idepref_java_googleImportOrder_summary">La organizarea importurilor Java, folosiți ordinea Google în locul ordinii AOSP.</string>
   <string name="idepref_visiblePassword_title">Semnalizare parolă vizibilă</string>
   <string name="idepref_visiblePassword_summary">Utilizați pentru semnalizatorul de tip de intrare a parolei vizibile în editor. Acest lucru face ca tastatura moale să nu propună sugestii.</string>
   <string name="previous">Precedent</string>

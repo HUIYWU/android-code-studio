@@ -17,10 +17,7 @@
 package com.tom.rv2ide.language.services.java.models;
 
 import androidx.annotation.NonNull;
-import com.google.googlejavaformat.java.JavaFormatterOptions;
 import com.tom.rv2ide.lsp.util.PrefBasedServerSettings;
-import com.tom.rv2ide.managers.PreferenceManager;
-import com.tom.rv2ide.preferences.internal.JavaPreferences;
 
 /**
  * Server settings for the java language server.
@@ -29,9 +26,6 @@ import com.tom.rv2ide.preferences.internal.JavaPreferences;
  */
 public class JavaServerSettings extends PrefBasedServerSettings {
 
-  public static final String KEY_JAVA_PREF_GOOGLE_CODE_STYLE = JavaPreferences.GOOGLE_CODE_STYLE;
-  public static final int CODE_STYLE_AOSP = 0;
-  public static final int CODE_STYLE_GOOGLE = 1;
   private static JavaServerSettings instance;
 
   @NonNull
@@ -46,29 +40,5 @@ public class JavaServerSettings extends PrefBasedServerSettings {
   @Override
   public boolean diagnosticsEnabled() {
     return true;
-  }
-
-  public JavaFormatterOptions getFormatterOptions() {
-    return JavaFormatterOptions.builder().formatJavadoc(true).style(getStyle()).build();
-  }
-
-  public JavaFormatterOptions.Style getStyle() {
-    if (getCodeStyle() == JavaServerSettings.CODE_STYLE_AOSP) {
-
-      return JavaFormatterOptions.Style.AOSP;
-    }
-
-    return JavaFormatterOptions.Style.GOOGLE;
-  }
-
-  private int getCodeStyle() {
-    final PreferenceManager prefs = getPrefs();
-    if (prefs != null) {
-      if (prefs.getBoolean(KEY_JAVA_PREF_GOOGLE_CODE_STYLE, false)) {
-        return CODE_STYLE_GOOGLE;
-      }
-    }
-
-    return CODE_STYLE_AOSP;
   }
 }

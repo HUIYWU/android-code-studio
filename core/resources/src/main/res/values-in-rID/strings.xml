@@ -196,8 +196,8 @@
   <string name="msg_file_tree">Cabang file</string>
   <string name="hint_attr_value">Nilai Atribut</string>
   <string name="title_format_code">Format Kode</string>
-  <string name="idepref_java_useGoogleStyle_title">Gunakan pemformatan kode Google Java Style</string>
-  <string name="idepref_java_useGoogleStyle_summary">Gunakan konfigurasi pemformatan kode Google Java Style untuk memformat kode sumber Java.</string>
+  <string name="idepref_java_googleImportOrder_title">Gunakan urutan Google untuk impor Java</string>
+  <string name="idepref_java_googleImportOrder_summary">Gunakan urutan Google, bukan AOSP, saat menata impor Java.</string>
   <string name="idepref_visiblePassword_title">Perlihatkan Password Flag</string>
   <string name="idepref_visiblePassword_summary">Gunakan untuk flag jenis input kata sandi yang terlihat di editor. Ini memastikan bahwa tidak ada saran yang diajukan oleh soft keyboard.</string>
   <string name="previous">Sebelumnya</string>

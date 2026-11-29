@@ -51,7 +51,6 @@ dependencyResolutionManagement {
 include(
   ":appintro",
   ":fuzzysearch",
-  ":google-java-format",
   ":javac",
   ":javapoet",
   ":jaxp",

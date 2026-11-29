@@ -196,8 +196,8 @@
   <string name="msg_file_tree">درج الملفات</string>
   <string name="hint_attr_value">قيمة السمة</string>
   <string name="title_format_code">تنسيق الكود</string>
-  <string name="idepref_java_useGoogleStyle_title">استخدام تنسيق الكود بنمط جافا Google</string>
-  <string name="idepref_java_useGoogleStyle_summary">استخدم إعدادات تنسيق الكود بنمط جافا لـ Google لتنسيق كود مصدر جافا.</string>
+  <string name="idepref_java_googleImportOrder_title">استخدام ترتيب Google لاستيرادات Java</string>
+  <string name="idepref_java_googleImportOrder_summary">استخدم ترتيب Google بدلاً من ترتيب AOSP عند تنظيم استيرادات Java.</string>
   <string name="idepref_visiblePassword_title">علامة كلمة المرور المرئية</string>
   <string name="idepref_visiblePassword_summary">استخدم لعلم نوع إدخال كلمة المرور المرئية في المحرر. هذا يضمن عدم اقتراح أي اقتراحات بواسطة لوحة المفاتيح الناعمة.</string>
   <string name="previous">السابق</string>

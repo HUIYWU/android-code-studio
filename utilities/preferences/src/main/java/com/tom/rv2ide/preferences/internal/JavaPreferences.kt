@@ -21,13 +21,13 @@ package com.tom.rv2ide.preferences.internal
 @Suppress("MemberVisibilityCanBePrivate")
 object JavaPreferences {
 
-  const val GOOGLE_CODE_STYLE = "idepref_editor_java_googleCodeStyle"
+  const val GOOGLE_IMPORT_ORDER = "idepref_editor_java_googleCodeStyle"
   const val JAVA_MODERN_DIAGNOSTICS_ENABLED = "idepref_editor_java_modernDiagnosticsEnabled"
 
-  var googleCodeStyle: Boolean
-    get() = prefManager.getBoolean(GOOGLE_CODE_STYLE, false)
+  var googleImportOrder: Boolean
+    get() = prefManager.getBoolean(GOOGLE_IMPORT_ORDER, false)
     set(value) {
-      prefManager.putBoolean(GOOGLE_CODE_STYLE, value)
+      prefManager.putBoolean(GOOGLE_IMPORT_ORDER, value)
     }
 
   /** Whether Java diagnostics come from the IntelliJ Java codeserver instead of javac. */

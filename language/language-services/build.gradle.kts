@@ -27,7 +27,6 @@ plugins {
 val ktAnalysisEngineJar =
     rootProject.file("docs/misc/kotlin-android/analysis-api-standalone-embeddable-for-ide-2.3.255-SNAPSHOT.jar")
 
-
 android {
   namespace = "${BuildConfig.packageName}.language.services"
 
@@ -99,7 +98,6 @@ dependencies {
   implementation(libs.composite.jaxp)
   implementation(libs.composite.jdkJdeps)
   implementation(libs.composite.jdt)
-  implementation(libs.composite.googleJavaFormat)
 
   implementation(libs.androidx.core.ktx)
   implementation(libs.common.kotlin)

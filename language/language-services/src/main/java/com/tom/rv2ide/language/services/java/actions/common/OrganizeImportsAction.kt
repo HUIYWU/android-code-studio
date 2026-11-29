@@ -17,20 +17,16 @@
 
 package com.tom.rv2ide.language.services.java.actions.common
 
-import com.google.googlejavaformat.java.FormatterException
-import com.google.googlejavaformat.java.ImportOrderer
 import com.tom.rv2ide.actions.ActionData
-import com.tom.rv2ide.actions.hasRequiredData
 import com.tom.rv2ide.actions.markInvisible
 import com.tom.rv2ide.actions.requireEditor
-import com.tom.rv2ide.common.logging.IdeLogConfig
-import com.tom.rv2ide.editor.api.IEditor
 import com.tom.rv2ide.language.services.java.JavaLanguageServer
 import com.tom.rv2ide.language.services.java.actions.BaseJavaCodeAction
-import com.tom.rv2ide.language.services.java.models.JavaServerSettings
+import com.tom.rv2ide.lsp.models.IndexedTextEdit
+import com.tom.rv2ide.preferences.internal.JavaPreferences
+import com.tom.rv2ide.projects.models.DocumentSnapshotIdentity
 import com.tom.rv2ide.resources.R.string
 import io.github.rosemoe.sora.widget.CodeEditor
-import org.slf4j.LoggerFactory
 
 class OrganizeImportsAction : BaseJavaCodeAction() {
 
@@ -38,63 +34,30 @@ class OrganizeImportsAction : BaseJavaCodeAction() {
   override var label: String = ""
   override val titleTextRes: Int = string.action_organize_imports
 
-  companion object {
-
-    private val log = LoggerFactory.getLogger(OrganizeImportsAction::class.java)
-  }
-
   override fun prepare(data: ActionData) {
     super.prepare(data)
-    if (!visible) {
-      return
-    }
-
-    if (!data.hasRequiredData(CodeEditor::class.java)) {
-      markInvisible()
-      return
-    }
-
-    visible = true
-    enabled = true
+    if (!visible) return
+    val editor = data[CodeEditor::class.java]
+    val identity = data[DocumentSnapshotIdentity::class.java]
+    if (editor == null || identity == null || !identity.isCurrentImportSnapshot(editor)) markInvisible()
   }
 
   override suspend fun execAction(data: ActionData): Any {
-    val watch = com.tom.rv2ide.utils.StopWatch("Organize imports")
-    return try {
-      val editor = data.requireEditor()
-      val content = editor.text
-      val server = data[JavaLanguageServer::class.java]
-      val settings = server!!.settings as JavaServerSettings
-      val output = ImportOrderer.reorderImports(content.toString(), settings.style)
-      if (IdeLogConfig.shouldLogDebug()) {
-        watch.log()
-      }
-      output
-    } catch (e: FormatterException) {
-      if (IdeLogConfig.shouldLogError()) {
-        log.error("Failed to reorder imports", e)
-      }
-      false
-    }
+    val identity = data[DocumentSnapshotIdentity::class.java] ?: return false
+    val snapshot = identity.currentImportSnapshot() ?: return false
+    val server = requireNotNull(data[JavaLanguageServer::class.java])
+    val edit = server.organizeImports(
+        snapshot.content, JavaPreferences.googleImportOrder, identity.cancelOnImportSnapshotChange(),
+    ) ?: return false
+    return Result(identity, edit)
   }
 
   override fun postExec(data: ActionData, result: Any) {
-    super.postExec(data, result)
-    if (result is String) {
-      if (result.isNotEmpty()) {
-        val editor = data.requireEditor()
-        val cursor = editor.cursor.left()
-
-        editor.text.apply {
-          val endLine = getLine(lineCount - 1)
-          replace(0, 0, lineCount - 1, endLine.length + endLine.lineSeparator.length, result)
-        }
-
-        (editor as? IEditor?)?.also {
-          it.setSelectionAround(cursor)
-          editor.ensureSelectionVisible()
-        }
-      }
-    }
+    if (result !is Result) return
+    val editor = data.requireEditor()
+    if (!result.identity.isCurrentImportSnapshot(editor)) return
+    editor.text.replace(result.edit.start, result.edit.end, result.edit.newText)
   }
+
+  private class Result(val identity: DocumentSnapshotIdentity, val edit: IndexedTextEdit)
 }
