@@ -1,5 +1,7 @@
 package com.tom.rv2ide.language.services.java.diagnostics
 
+import com.siyeh.ig.bitwise.IncompatibleMaskInspection
+import com.siyeh.ig.numeric.LossyConversionCompoundAssignmentInspection
 import com.siyeh.ig.redundancy.UnusedLabelInspection
 import com.tom.rv2ide.common.logging.IdeLogConfig
 import com.tom.rv2ide.language.services.java.models.DiagnosticCode
@@ -51,6 +53,7 @@ import org.jetbrains.kotlin.com.intellij.codeInspection.deprecation.MarkedForRem
 import org.jetbrains.kotlin.com.intellij.codeInspection.duplicateThrows.DuplicateThrowsInspection
 import org.jetbrains.kotlin.com.intellij.codeInspection.enhancedSwitch.RedundantLabeledSwitchRuleCodeBlockInspection
 import org.jetbrains.kotlin.com.intellij.codeInspection.java18api.Java8ListSortInspection
+import org.jetbrains.kotlin.com.intellij.codeInspection.miscGenerics.RawUseOfParameterizedTypeInspection
 import org.jetbrains.kotlin.com.intellij.codeInspection.reflectiveAccess.JavaReflectionInvocationInspection
 import org.jetbrains.kotlin.com.intellij.codeInspection.reflectiveAccess.JavaReflectionMemberAccessInspection
 import org.jetbrains.kotlin.com.intellij.codeInspection.sillyAssignment.SillyAssignmentInspection
@@ -95,6 +98,15 @@ import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.com.intellij.psi.util.TypeConversionUtil
 
 internal object JavaPsiDiagnosticsCollector {
+  private object LossyConversionNames : LocalInspectionTool.LocalDefaultNameProvider {
+    override fun getDefaultID(): String = "lossy-conversions"
+    override fun getDefaultAlternativeID(): String? = null
+    override fun getDefaultShortName(): String? = null
+    override fun getGroupKey(): String? = null
+    override fun getDefaultDisplayName(): String? = null
+    override fun getDefaultGroupDisplayName(): String? = null
+  }
+
   fun collect(
       file: PsiJavaFile,
       path: Path,
@@ -122,10 +134,13 @@ internal object JavaPsiDiagnosticsCollector {
         DefUseInspection(),
         AccessStaticViaInstanceBase(),
         NumericOverflowInspection(),
+        IncompatibleMaskInspection(),
+        LossyConversionCompoundAssignmentInspection().apply { setNameProvider(LossyConversionNames) },
         SuspiciousArrayMethodCallInspection(),
         SafeVarargsHasNoEffectInspection(),
         SafeVarargsOnNonReifiableTypeInspection(),
         UncheckedWarningLocalInspection(),
+        RawUseOfParameterizedTypeInspection(),
         RedundantThrowsDeclarationLocalInspection(),
         DuplicateThrowsInspection(),
         InvalidComparatorMethodReferenceInspection(),

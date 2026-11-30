@@ -153,7 +153,9 @@ import org.jetbrains.kotlin.com.intellij.psi.PsiFile
 import org.jetbrains.kotlin.com.intellij.psi.codeStyle.CodeStyleManager
 import org.jetbrains.kotlin.com.intellij.psi.impl.BlockSupportImpl
 import org.jetbrains.kotlin.com.intellij.psi.impl.source.codeStyle.IndentHelper
+import org.jetbrains.kotlin.com.intellij.psi.impl.source.tree.JavaTreeGenerator
 import org.jetbrains.kotlin.com.intellij.psi.impl.source.tree.TreeCopyHandler
+import org.jetbrains.kotlin.com.intellij.psi.impl.source.tree.TreeGenerator
 import org.jetbrains.kotlin.com.intellij.psi.text.BlockSupport
 import org.jetbrains.kotlin.com.intellij.pom.PomModel
 import org.jetbrains.kotlin.com.intellij.pom.core.impl.PomModelImpl
@@ -208,6 +210,13 @@ internal class LiveAnalysisServiceRegistrar(
         TreeCopyHandler.EP_NAME,
         TreeCopyHandler::class.java,
     )
+    CoreApplicationEnvironment.registerExtensionPoint(
+        application.extensionArea,
+        TreeGenerator.EP_NAME,
+        TreeGenerator::class.java,
+    )
+    application.extensionArea.getExtensionPoint(TreeGenerator.EP_NAME)
+        .registerExtension(JavaTreeGenerator(), application)
     application.registerService(IndentHelper::class.java, object : IndentHelper() {
       override fun getIndent(file: PsiFile, element: ASTNode): Int = -1
 
