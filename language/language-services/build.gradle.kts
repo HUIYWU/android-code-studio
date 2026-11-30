@@ -37,6 +37,10 @@ android {
   }
 }
 
+configurations.named("androidTestImplementation") {
+  exclude(group = "org.jetbrains.kotlin", module = "kotlin-android-extensions-runtime")
+}
+
 tasks.withType<Test>().configureEach {
   // Workspace integration tests launch this standalone Tooling API artifact in a child process.
 

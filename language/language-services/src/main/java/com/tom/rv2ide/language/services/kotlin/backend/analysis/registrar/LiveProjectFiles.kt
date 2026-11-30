@@ -231,6 +231,7 @@ internal class LiveProjectFiles(
     val activePath = registry.pathForVirtualFile(file)
     if (activePath != null) return belongsToContent(activePath)
     val archive = "!/" in file.path
+    if (!archive && !file.isInLocalFileSystem) return false
     val localPath = Path.of(file.path.substringBefore("!/")).toAbsolutePath().normalize()
     if (!archive && registry.virtualFile(localPath) != null) return false
     return Files.exists(localPath) && (belongsToContent(localPath) ||

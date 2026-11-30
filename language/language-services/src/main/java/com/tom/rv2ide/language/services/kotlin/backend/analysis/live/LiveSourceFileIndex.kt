@@ -17,6 +17,8 @@ import org.jetbrains.kotlin.com.intellij.openapi.application.ApplicationManager
 import org.jetbrains.kotlin.com.intellij.openapi.command.CommandProcessor
 import org.jetbrains.kotlin.com.intellij.openapi.fileEditor.FileDocumentManager
 import org.jetbrains.kotlin.com.intellij.openapi.progress.EmptyProgressIndicator
+import org.jetbrains.kotlin.com.intellij.openapi.progress.ProcessCanceledException
+import org.jetbrains.kotlin.com.intellij.openapi.progress.ProgressManager
 import org.jetbrains.kotlin.com.intellij.openapi.project.Project
 import org.jetbrains.kotlin.com.intellij.openapi.util.TextRange
 import org.jetbrains.kotlin.com.intellij.openapi.vfs.VirtualFile
@@ -27,6 +29,9 @@ import org.jetbrains.kotlin.com.intellij.psi.PsiWhiteSpace
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiModificationTracker
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.com.intellij.psi.text.BlockSupport
+import org.jetbrains.kotlin.com.intellij.psi.search.GlobalSearchScope
+import org.jetbrains.kotlin.com.intellij.util.LocalTimeCounter
+import org.jetbrains.kotlin.idea.KotlinFileType
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtElement
@@ -504,8 +509,21 @@ currentFiles[path] = VersionedFile(edit.targetIdentity(), current.file)
     return current.file === file && current.identity == identity && sourceIdentity(normalized) == identity
   }
 
+  fun processOperatorSites(keys: List<String>, scope: GlobalSearchScope, process: (KtFile, String, IntArray) -> Boolean) {
+    for (key in keys) {
+      for (sites in metadataIndex.operatorSites(key)) {
+        ProgressManager.checkCanceled()
+        val file = currentFiles[sites.path]?.file ?: throw ProcessCanceledException()
+        if (!scope.contains(file.viewProvider.virtualFile)) continue
+        if (!isCurrent(sites.path, sites.identity, file)) throw ProcessCanceledException()
+        if (!process(file, key, sites.offsets)) return
+      }
+    }
+  }
+
   fun getKtFile(virtualFile: VirtualFile): KtFile? {
-    val path = sourceRegistry.pathForVirtualFile(virtualFile) ?: runCatching { Path.of(virtualFile.path).normalize() }.getOrNull() ?: return null
+    val path = sourceRegistry.pathForVirtualFile(virtualFile)
+        ?: if (virtualFile.isInLocalFileSystem) Path.of(virtualFile.path).normalize() else return null
     return getCurrentKtFile(path)
   }
 
@@ -657,8 +675,11 @@ currentFiles[path] = VersionedFile(edit.targetIdentity(), current.file)
   private fun refreshLocked(path: Path, source: LiveFileSourceSnapshot): KtFile? {
     val identity = source.identity
     val content = source.content ?: return null
-    val newFile = project.analysisRead { parser.createFile(path.fileName.toString(), content) }
-    newFile.liveBackingPath = path
+    val script = path.toString().endsWith(".kts")
+    val newFile = project.analysisRead {
+      if (script) parser.createFile(path.fileName.toString(), content).also { it.liveBackingPath = path }
+      else createLiveSourcePsiFile(project, path, KotlinFileType.INSTANCE, content, LocalTimeCounter.currentTime()) as KtFile
+    }
     var result: KtFile? = null
     var removed: RemovedSource? = null
     ApplicationManager.getApplication().runWriteAction {
@@ -685,7 +706,6 @@ currentFiles[path] = VersionedFile(edit.targetIdentity(), current.file)
           val old = currentFiles[path]?.file
           sourceRegistry.register(path, newFile.viewProvider.virtualFile)
           val module = sourceRegistry.moduleForPath(path)
-          val script = path.toString().endsWith(".kts")
           if (script) {
             // TODO(ACS-KTS-EXPERIMENT): Verify script session invalidation across PSI replacement and pin release.
             onScriptFileCommitted?.invoke(newFile)

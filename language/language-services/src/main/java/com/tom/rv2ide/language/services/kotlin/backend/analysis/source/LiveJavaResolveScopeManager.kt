@@ -32,7 +32,7 @@ internal class LiveJavaResolveScopeManager(
   private fun scopeFor(file: VirtualFile): GlobalSearchScope? {
     if (file.extension != "java") return null
     val module = registry.moduleForVirtualFile(file)
-        ?: runCatching { registry.moduleForPath(Path.of(file.path)) }.getOrNull()
+        ?: (if (file.isInLocalFileSystem) registry.moduleForPath(Path.of(file.path)) else null)
         ?: return null
     return KaResolutionScopeProvider.getInstance(project).getResolutionScope(module)
   }

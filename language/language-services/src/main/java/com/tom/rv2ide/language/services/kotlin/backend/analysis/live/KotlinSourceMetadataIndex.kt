@@ -2,6 +2,7 @@ package com.tom.rv2ide.language.services.kotlin.backend.analysis.live
 
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.semantic.ReferenceConventions
 import org.jetbrains.kotlin.fileClasses.javaFileFacadeFqName
+import org.jetbrains.kotlin.it.unimi.dsi.fastutil.ints.IntArrayList
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.name.CallableId
 import org.jetbrains.kotlin.name.ClassId
@@ -18,6 +19,7 @@ import org.jetbrains.kotlin.psi.KtDestructuringDeclarationEntry
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtForExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtOperationReferenceExpression
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtPropertyDelegate
 import org.jetbrains.kotlin.psi.KtSimpleNameExpression
@@ -124,8 +126,11 @@ internal data class KotlinSourceFileMetadata(
       }
 }
 
+internal class KotlinOperatorSites(val path: Path, val identity: LiveFileIdentity, val offsets: IntArray)
+
 internal class KotlinSourceMetadataIndex {
   private val lock = Any()
+  private val operatorSitesByKey = HashMap<String, MutableMap<Path, KotlinOperatorSites>>()
   private val records = mutableMapOf<Path, KotlinSourceFileMetadata>()
   private val packageToPaths = mutableMapOf<String, MutableSet<Path>>()
   private val classLikeById = mutableMapOf<ClassId, MutableSet<KotlinSourceDeclarationRecord>>()
@@ -232,6 +237,10 @@ internal class KotlinSourceMetadataIndex {
       usageSummary.names.forEach { name ->
         usageNameToPaths.getOrPut(name) { linkedSetOf() }.add(normalized)
       }
+      usageSummary.operatorOffsets.forEach { (key, offsets) ->
+        operatorSitesByKey.getOrPut(key) { HashMap() }[normalized] =
+            KotlinOperatorSites(normalized, identity, offsets.toIntArray())
+      }
       forEachConventionBit(usageSummary.conventionMask) { bit ->
         conventionPathsByBit.getOrPut(bit) { linkedSetOf() }.add(normalized)
       }
@@ -335,10 +344,18 @@ internal class KotlinSourceMetadataIndex {
     result
   }
 
+  fun operatorSites(key: String): List<KotlinOperatorSites> = synchronized(lock) {
+    operatorSitesByKey[key]?.values?.toList().orEmpty()
+  }
+
   fun revision(): Long = revisionValue
 
   private fun removeLocked(path: Path) {
     records.remove(path)?.let { record ->
+      operatorSitesByKey.values.removeAll { files ->
+        files.remove(path)
+        files.isEmpty()
+      }
       packageToPaths[record.packageName]?.let { paths ->
         paths.remove(path)
         if (paths.isEmpty()) packageToPaths.remove(record.packageName)
@@ -429,10 +446,12 @@ internal class KotlinSourceMetadataIndex {
       val names: Set<String>,
       val conventionMask: Int,
       val aliases: List<KotlinSourceImportAlias>,
+      val operatorOffsets: Map<String, IntArrayList>,
   )
 
   private fun usageSummaryOf(file: KtFile): KotlinSourceUsageSummary {
     val names = linkedSetOf<String>()
+    val operatorOffsets = HashMap<String, IntArrayList>()
     val aliases =
         buildList<KotlinSourceImportAlias> {
           file.importDirectives.forEach { directive ->
@@ -448,6 +467,11 @@ internal class KotlinSourceMetadataIndex {
         object : KtTreeVisitorVoid() {
           override fun visitSimpleNameExpression(expression: KtSimpleNameExpression) {
             expression.getReferencedName()?.takeIf { it.isNotEmpty() }?.let { names.add(it) }
+            if (expression is KtOperationReferenceExpression) {
+              KotlinSymbolicOperators.indexKey(expression)?.let { key ->
+                operatorOffsets.getOrPut(key) { IntArrayList(1) }.add(expression.textOffset)
+              }
+            }
             super.visitSimpleNameExpression(expression)
           }
 
@@ -487,7 +511,7 @@ internal class KotlinSourceMetadataIndex {
           }
         }
     )
-    return KotlinSourceUsageSummary(names, conventionMask, aliases)
+    return KotlinSourceUsageSummary(names, conventionMask, aliases, operatorOffsets)
   }
 
   private fun declarationsOf(

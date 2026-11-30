@@ -38,7 +38,8 @@ internal class LiveSourceModule(
   override val baseContentScope: GlobalSearchScope = object : GlobalSearchScope(project) {
     override fun contains(file: VirtualFile): Boolean {
       if (file.extension == "kts") return false
-      if (registry.moduleForVirtualFile(file) === this@LiveSourceModule) return true
+      registry.moduleForVirtualFile(file)?.let { return it === this@LiveSourceModule }
+      if (!file.isInLocalFileSystem) return false
       val path = runCatching { Path.of(file.path).normalize() }.getOrNull() ?: return false
       val extension = path.extension
       return (extension == "kt" || extension == "java") &&

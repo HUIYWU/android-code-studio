@@ -5,7 +5,7 @@ import com.tom.rv2ide.language.services.kotlin.backend.analysis.environment.anal
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.live.LiveSourceFileRegistry
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.registrar.LiveJavaNullArgumentIndex
 import com.tom.rv2ide.projects.FileManager
-import com.tom.rv2ide.language.services.kotlin.backend.analysis.live.liveBackingPath
+import com.tom.rv2ide.language.services.kotlin.backend.analysis.live.createLiveSourcePsiFile
 import org.jetbrains.kotlin.analysis.api.platform.modification.KotlinModuleOutOfBlockModificationEvent
 import org.jetbrains.kotlin.analysis.api.platform.modification.publishModificationEvent
 import org.jetbrains.kotlin.com.intellij.ide.highlighter.JavaFileType
@@ -24,7 +24,6 @@ import org.jetbrains.kotlin.com.intellij.openapi.util.text.StringUtil
 import org.jetbrains.kotlin.com.intellij.psi.AbstractFileViewProvider
 import org.jetbrains.kotlin.com.intellij.psi.impl.PsiToDocumentSynchronizer
 import org.jetbrains.kotlin.com.intellij.psi.PsiClass
-import org.jetbrains.kotlin.com.intellij.psi.PsiFileFactory
 import org.jetbrains.kotlin.com.intellij.psi.PsiJavaFile
 import org.jetbrains.kotlin.com.intellij.psi.PsiManager
 import org.jetbrains.kotlin.com.intellij.psi.PsiPackage
@@ -85,12 +84,8 @@ internal class LiveJavaFileManager(
         if (current?.version != snapshot?.version || current?.revision != snapshot?.revision) return@analysisWrite
         val module = registry.moduleForPath(normalized) ?: return@analysisWrite
         val next = snapshot?.let {
-          PsiFileFactory.getInstance(project)
-              .createFileFromText(
-                  normalized.fileName.toString(), JavaFileType.INSTANCE, it.content, it.revision, true,
-              ) as PsiJavaFile
+          createLiveSourcePsiFile(project, normalized, JavaFileType.INSTANCE, it.content, it.revision) as PsiJavaFile
         }
-        next?.liveBackingPath = normalized
         if (previous != null) {
           previous.file.putUserData(liveJavaFileInvalidKey, true)
           index(previous.file, add = false)

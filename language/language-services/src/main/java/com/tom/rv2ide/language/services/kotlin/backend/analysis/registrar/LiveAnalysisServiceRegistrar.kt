@@ -29,6 +29,8 @@ import org.jetbrains.kotlin.com.intellij.ide.scratch.RootType
 import org.jetbrains.kotlin.com.intellij.ide.scratch.ScratchFileService
 import org.jetbrains.kotlin.com.intellij.testIntegration.TestFramework
 import org.jetbrains.kotlin.com.intellij.openapi.fileEditor.FileEditorManager
+import org.jetbrains.kotlin.com.intellij.core.CorePackageIndex
+import org.jetbrains.kotlin.com.intellij.openapi.roots.PackageIndex
 import org.jetbrains.kotlin.com.intellij.openapi.roots.ProjectFileIndex
 import org.jetbrains.kotlin.com.intellij.openapi.roots.installProjectRootTestSourcesFilter
 import org.jetbrains.kotlin.com.intellij.openapi.roots.FileIndexFacade
@@ -522,6 +524,7 @@ internal class LiveAnalysisServiceRegistrar(
     application.extensionArea.getExtensionPoint(MethodReferencesSearch.EP_NAME).apply {
       registerExtension(MethodUsagesSearcher(), application)
       registerExtension(LiveKotlinPropertyAccessorsSearcher(), application)
+      registerExtension(LiveKotlinSymbolicOperatorSearcher(), application)
     }
     CoreApplicationEnvironment.registerExtensionPoint(
         application.extensionArea,
@@ -615,6 +618,8 @@ internal class LiveAnalysisServiceRegistrar(
     project.picoContainer.unregisterComponent(WorkspaceModel::class.java.name)
     project.registerService(WorkspaceModel::class.java, workspaceModel)
     val projectFileIndex = ProjectFileIndexAccess.get(project)
+    val packageIndex = PackageIndex.getInstance(project) as CorePackageIndex
+    projectFileIndex.sourceRootFiles().forEach(packageIndex::addToClasspath)
     project.picoContainer.unregisterComponent(ProjectRootManager::class.java.name)
     project.registerService(ProjectRootManager::class.java, projectFileIndex.projectRootManager)
     project.picoContainer.unregisterComponent(ModuleManager::class.java.name)

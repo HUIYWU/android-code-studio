@@ -397,6 +397,7 @@ val allModules = modules +
       registrar.registerProjectModelServices(project, disposable)
 
       liveIndex = LiveSourceFileIndex(project, sourceRegistry, metadataIndex)
+      project.registerService(LiveSourceFileIndex::class.java, liveIndex)
       val projectStructure = project.getService(KotlinProjectStructureProvider::class.java) as LiveProjectStructureProvider
       projectStructure.setup(project, allModules, sourceRegistry)
       directInheritorsProvider.setup(project, liveIndex, metadataIndex)

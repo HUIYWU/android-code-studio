@@ -1,6 +1,7 @@
 package com.tom.rv2ide.language.services.java.diagnostics
 
 import com.siyeh.ig.bitwise.IncompatibleMaskInspection
+import com.siyeh.ig.bitwise.ShiftOutOfRangeInspection
 import com.siyeh.ig.numeric.LossyConversionCompoundAssignmentInspection
 import com.siyeh.ig.redundancy.UnusedLabelInspection
 import com.tom.rv2ide.common.logging.IdeLogConfig
@@ -139,6 +140,7 @@ internal object JavaPsiDiagnosticsCollector {
         AccessStaticViaInstanceBase(),
         NumericOverflowInspection(),
         IncompatibleMaskInspection(),
+        ShiftOutOfRangeInspection(),
         LossyConversionCompoundAssignmentInspection().apply { setNameProvider(LossyConversionNames) },
         SuspiciousArrayMethodCallInspection(),
         SafeVarargsHasNoEffectInspection(),
