@@ -46,6 +46,7 @@ import org.jetbrains.kotlin.com.intellij.codeInspection.TrailingWhitespacesInTex
 import org.jetbrains.kotlin.com.intellij.codeInspection.uncheckedWarnings.UncheckedWarningLocalInspection
 import org.jetbrains.kotlin.com.intellij.codeInspection.unneededThrows.RedundantThrowsDeclarationLocalInspection
 import org.jetbrains.kotlin.com.intellij.codeInspection.accessStaticViaInstance.AccessStaticViaInstanceBase
+import org.jetbrains.kotlin.com.intellij.codeInspection.dataFlow.ConstantValueInspection
 import org.jetbrains.kotlin.com.intellij.codeInspection.deadCode.UnusedDeclarationInspectionBase
 import org.jetbrains.kotlin.com.intellij.codeInspection.defUse.DefUseInspection
 import org.jetbrains.kotlin.com.intellij.codeInspection.deprecation.DeprecationInspection
@@ -132,6 +133,7 @@ internal object JavaPsiDiagnosticsCollector {
         unused.sharedLocalInspectionTool,
         UnusedLabelInspection(),
         DefUseInspection(),
+        ConstantValueInspection(),
         AccessStaticViaInstanceBase(),
         NumericOverflowInspection(),
         IncompatibleMaskInspection(),

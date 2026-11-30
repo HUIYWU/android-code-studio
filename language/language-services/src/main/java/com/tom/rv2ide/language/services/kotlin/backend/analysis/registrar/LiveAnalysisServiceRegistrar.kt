@@ -44,6 +44,7 @@ import org.jetbrains.kotlin.com.intellij.codeInspection.InspectionSuppressor
 import org.jetbrains.kotlin.com.intellij.codeInspection.LanguageInspectionSuppressors
 import org.jetbrains.kotlin.com.intellij.codeInspection.bytecodeAnalysis.BytecodeAnalysisSuppressor
 import org.jetbrains.kotlin.com.intellij.util.gist.GistManager
+import org.jetbrains.kotlin.com.intellij.codeInspection.dataFlow.ConstantValueInspectionMerger
 import org.jetbrains.kotlin.com.intellij.codeInspection.dataFlow.java.JavaDataFlowIRProvider
 import org.jetbrains.kotlin.com.intellij.codeInspection.dataFlow.lang.ir.DataFlowIRProvider
 import org.jetbrains.kotlin.com.intellij.codeInspection.ex.InspectionElementsMerger
@@ -355,6 +356,10 @@ internal class LiveAnalysisServiceRegistrar(
           InspectionElementsMerger.EP_NAME,
           InspectionElementsMerger::class.java,
       )
+    }
+    val inspectionMergerPoint = application.extensionArea.getExtensionPoint(InspectionElementsMerger.EP_NAME)
+    if (inspectionMergerPoint.extensionList.none { it is ConstantValueInspectionMerger }) {
+      inspectionMergerPoint.registerExtension(ConstantValueInspectionMerger(), application)
     }
     if (!application.extensionArea.hasExtensionPoint(ReadWriteAccessDetector.EP_NAME.name)) {
       CoreApplicationEnvironment.registerExtensionPoint(
