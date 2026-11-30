@@ -26,6 +26,7 @@ import org.jetbrains.kotlin.com.intellij.openapi.vfs.VirtualFile
 import org.jetbrains.kotlin.com.intellij.psi.PsiManager
 import org.jetbrains.kotlin.com.intellij.psi.impl.cache.impl.id.IdIndex
 import org.jetbrains.kotlin.com.intellij.psi.impl.cache.impl.id.IdIndexEntry
+import org.jetbrains.kotlin.com.intellij.psi.impl.search.JavaNullMethodArgumentIndex
 import org.jetbrains.kotlin.com.intellij.psi.search.FileTypeIndex
 import org.jetbrains.kotlin.com.intellij.psi.search.FilenameIndex
 import org.jetbrains.kotlin.com.intellij.psi.search.GlobalSearchScope
@@ -833,7 +834,14 @@ internal class LiveFileBasedIndex : FileBasedIndex() {
 
   override fun <K, V> getFilesWithKey(
       indexId: ID<K, V>, dataKeys: Set<K>, processor: Processor<in VirtualFile>, filter: GlobalSearchScope,
-  ): Boolean = processFilesContainingAllKeys(indexId, dataKeys, filter, null, processor)
+  ): Boolean {
+    if (indexId == JavaNullMethodArgumentIndex.INDEX_ID) {
+      val project = requireNotNull(filter.project) { "Analysis null argument index requires a project scope" }
+      return project.getService(LiveJavaNullArgumentIndex::class.java)
+          .process(dataKeys as Set<JavaNullMethodArgumentIndex.MethodCallData>, filter, processor)
+    }
+    return processFilesContainingAllKeys(indexId, dataKeys, filter, null, processor)
+  }
 
   override fun <K, V> getFileData(id: ID<K, V>, virtualFile: VirtualFile, project: Project): Map<K, V> {
     requireSupported(id)

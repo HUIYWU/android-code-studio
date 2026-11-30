@@ -3,6 +3,7 @@ package com.tom.rv2ide.language.services.kotlin.backend.analysis
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.environment.LiveAnalysisEnvironment
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.analysisBestEffort
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.live.ownerModulePathOf
+import com.tom.rv2ide.language.services.kotlin.backend.analysis.registrar.LiveJavaNullArgumentIndex
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.semantic.KotlinSemanticTargetResolution
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.semantic.ReferenceScanObserver
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.semantic.buildReferencePlan
@@ -156,7 +157,10 @@ internal class KotlinStandaloneAnalysisRuntime(
 
   override fun onFileSaved(path: Path) {
     val env = environment ?: return
-    if (path.toString().endsWith(".java")) env.javaSourceIndex.refreshFile(path)
+    if (path.toString().endsWith(".java")) {
+      env.project.getService(LiveJavaNullArgumentIndex::class.java).sourceChanged(path)
+      env.javaSourceIndex.refreshFile(path)
+    }
   }
 
   override fun onFileRemoved(path: Path) {

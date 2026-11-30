@@ -57,8 +57,6 @@ dependencies {
   testImplementation(libs.tests.junit)
   testImplementation(libs.tests.robolectric)
   testImplementation(projects.testing.lspTest)
-  testImplementation("org.jetbrains.kotlinx:kotlinx-serialization-core:1.6.3")//analysis api tests needed
-
 
   androidTestImplementation(libs.tests.junit)
   androidTestImplementation(libs.tests.androidx.junit)
@@ -103,6 +101,7 @@ dependencies {
   implementation(libs.common.kotlin)
 
   implementation(files(ktAnalysisEngineJar))
+  implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
   implementation(libs.kotlin.metadata.jvm)
   implementation(libs.asm)
   

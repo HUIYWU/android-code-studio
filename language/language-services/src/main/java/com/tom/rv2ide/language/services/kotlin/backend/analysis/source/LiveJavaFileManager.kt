@@ -3,6 +3,7 @@ package com.tom.rv2ide.language.services.kotlin.backend.analysis.source
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.environment.analysisRead
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.environment.analysisWrite
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.live.LiveSourceFileRegistry
+import com.tom.rv2ide.language.services.kotlin.backend.analysis.registrar.LiveJavaNullArgumentIndex
 import com.tom.rv2ide.projects.FileManager
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.live.liveBackingPath
 import org.jetbrains.kotlin.analysis.api.platform.modification.KotlinModuleOutOfBlockModificationEvent
@@ -62,6 +63,7 @@ internal class LiveJavaFileManager(
       val diskClassNames: Set<String>,
   )
 
+  private val nullArguments = project.getService(LiveJavaNullArgumentIndex::class.java)
   private val files = LinkedHashMap<Path, Entry>()
   private val classes = HashMap<String, MutableList<PsiClass>>()
 
@@ -114,6 +116,7 @@ internal class LiveJavaFileManager(
           }
           provider.onContentReload()
         }
+        nullArguments.sourceChanged(normalized)
         invalidateJavaPsiCaches(project)
         project.publishModificationEvent(KotlinModuleOutOfBlockModificationEvent(module))
         onChanged()
@@ -254,6 +257,7 @@ internal class LiveJavaFileManager(
             index(it.file, add = false)
           }
           registry.unregister(path)
+          nullArguments.sourceChanged(path)
         }
         if (paths.isNotEmpty()) {
           invalidateJavaPsiCaches(project)

@@ -71,6 +71,7 @@ internal class LiveProjectFiles(
   private val libraryRoots = context.modules.flatMap { module ->
     module.binaryRoots + module.bootClasspaths + module.libraryAttachments.flatMap { it.binaryPaths + it.sourcePaths }
   }.map { it.toAbsolutePath().normalize() }.distinct()
+  private val projectJavaSourceRoots = minimalRoots(context.modules.flatMap { it.sourceRoots })
   private val javaSourceRoots = context.modules.flatMap { module ->
     module.sourceRoots + module.libraryAttachments.flatMap { it.sourcePaths }
   }.map { it.toAbsolutePath().normalize() }.distinct()
@@ -113,7 +114,10 @@ internal class LiveProjectFiles(
   ): Boolean = process(scope, names, null, null, processor)
 
   fun processJavaSourceFiles(processor: Processor<in VirtualFile>): Boolean =
-      process(null, null, null, null, processor, javaSourcesOnly = true)
+      process(null, null, null, null, processor, javaRoots = javaSourceRoots)
+
+  fun processProjectJavaSourceFiles(processor: Processor<in VirtualFile>): Boolean =
+      process(null, null, null, null, processor, javaRoots = projectJavaSourceRoots)
 
   fun processJavaFilesWithJvmName(
       scope: GlobalSearchScope,
@@ -134,13 +138,13 @@ internal class LiveProjectFiles(
       javaJvmName: String?,
       stats: ProcessStats?,
       processor: Processor<in VirtualFile>,
-      javaSourcesOnly: Boolean = false,
+      javaRoots: List<Path>? = null,
   ): Boolean {
     val timeFiles = stats?.timeFiles == true
     val active = registry.virtualFilesSnapshot()
     val seen = HashSet<Entry>()
     val roots = when {
-      javaSourcesOnly -> javaSourceRoots
+      javaRoots != null -> javaRoots
       scope == null || scope.isSearchInLibraries() -> contentRoots + libraryRoots
       else -> contentRoots
     }
@@ -149,7 +153,7 @@ internal class LiveProjectFiles(
       ProgressManager.checkCanceled()
       val snapshot = snapshot(root, stats)
       val groups = when {
-        javaSourcesOnly -> snapshot.javaByJvmName.values
+        javaRoots != null -> snapshot.javaByJvmName.values
         javaJvmName != null -> listOfNotNull(snapshot.javaByJvmName[javaJvmName])
         names != null -> names.mapNotNull(snapshot.byName::get)
         else -> snapshot.byName.values
@@ -195,7 +199,7 @@ internal class LiveProjectFiles(
     }
     for ((path, file) in active) {
       ProgressManager.checkCanceled()
-      if (javaSourcesOnly && file.fileType != JavaFileType.INSTANCE) continue
+      if (javaRoots != null && file.fileType != JavaFileType.INSTANCE) continue
       if (names != null && path.fileName.toString() !in names) continue
       if (javaJvmName != null && (!file.name.endsWith(".java", ignoreCase = true) ||
           JavaImplicitClassUtil.getJvmName(file.name) != javaJvmName)) continue

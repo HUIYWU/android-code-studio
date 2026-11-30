@@ -47,6 +47,7 @@ import org.jetbrains.kotlin.com.intellij.codeInspection.uncheckedWarnings.Unchec
 import org.jetbrains.kotlin.com.intellij.codeInspection.unneededThrows.RedundantThrowsDeclarationLocalInspection
 import org.jetbrains.kotlin.com.intellij.codeInspection.accessStaticViaInstance.AccessStaticViaInstanceBase
 import org.jetbrains.kotlin.com.intellij.codeInspection.dataFlow.ConstantValueInspection
+import org.jetbrains.kotlin.com.intellij.codeInspection.dataFlow.DataFlowInspection
 import org.jetbrains.kotlin.com.intellij.codeInspection.deadCode.UnusedDeclarationInspectionBase
 import org.jetbrains.kotlin.com.intellij.codeInspection.defUse.DefUseInspection
 import org.jetbrains.kotlin.com.intellij.codeInspection.deprecation.DeprecationInspection
@@ -134,6 +135,7 @@ internal object JavaPsiDiagnosticsCollector {
         UnusedLabelInspection(),
         DefUseInspection(),
         ConstantValueInspection(),
+        DataFlowInspection(),
         AccessStaticViaInstanceBase(),
         NumericOverflowInspection(),
         IncompatibleMaskInspection(),

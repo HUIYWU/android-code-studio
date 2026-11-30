@@ -25,8 +25,12 @@ import org.jetbrains.kotlin.com.intellij.psi.impl.source.resolve.reference.impl.
 import org.jetbrains.kotlin.com.intellij.psi.impl.cache.CacheManager
 import org.jetbrains.kotlin.com.intellij.psi.impl.cache.impl.IndexCacheManagerImpl
 import org.jetbrains.kotlin.com.intellij.psi.impl.search.PsiSearchHelperImpl
+import org.jetbrains.kotlin.com.intellij.ide.scratch.RootType
+import org.jetbrains.kotlin.com.intellij.ide.scratch.ScratchFileService
+import org.jetbrains.kotlin.com.intellij.testIntegration.TestFramework
 import org.jetbrains.kotlin.com.intellij.openapi.fileEditor.FileEditorManager
 import org.jetbrains.kotlin.com.intellij.openapi.roots.ProjectFileIndex
+import org.jetbrains.kotlin.com.intellij.openapi.roots.installProjectRootTestSourcesFilter
 import org.jetbrains.kotlin.com.intellij.openapi.roots.FileIndexFacade
 import org.jetbrains.kotlin.com.intellij.openapi.roots.ProjectRootManager
 import org.jetbrains.kotlin.com.intellij.openapi.roots.ProjectRootModificationTracker
@@ -45,6 +49,7 @@ import org.jetbrains.kotlin.com.intellij.codeInspection.LanguageInspectionSuppre
 import org.jetbrains.kotlin.com.intellij.codeInspection.bytecodeAnalysis.BytecodeAnalysisSuppressor
 import org.jetbrains.kotlin.com.intellij.util.gist.GistManager
 import org.jetbrains.kotlin.com.intellij.codeInspection.dataFlow.ConstantValueInspectionMerger
+import org.jetbrains.kotlin.com.intellij.codeInspection.dataFlow.DataFlowInspectionMerger
 import org.jetbrains.kotlin.com.intellij.codeInspection.dataFlow.java.JavaDataFlowIRProvider
 import org.jetbrains.kotlin.com.intellij.codeInspection.dataFlow.lang.ir.DataFlowIRProvider
 import org.jetbrains.kotlin.com.intellij.codeInspection.ex.InspectionElementsMerger
@@ -138,6 +143,7 @@ import org.jetbrains.kotlin.com.intellij.psi.impl.search.ConstructorReferencesSe
 import org.jetbrains.kotlin.com.intellij.psi.impl.search.PsiAnnotationMethodReferencesSearcher
 import org.jetbrains.kotlin.com.intellij.psi.impl.search.JavaRecordComponentSearcher
 import org.jetbrains.kotlin.com.intellij.psi.impl.search.CustomPropertyScopeProvider
+import org.jetbrains.kotlin.com.intellij.psi.targets.AliasingPsiTargetMapper
 import org.jetbrains.kotlin.com.intellij.psi.search.searches.AllClassesSearch
 import org.jetbrains.kotlin.com.intellij.psi.search.searches.ClassInheritorsSearch
 import org.jetbrains.kotlin.com.intellij.psi.search.searches.OverridingMethodsSearch
@@ -193,6 +199,11 @@ internal class LiveAnalysisServiceRegistrar(
     PluginStructureProvider.registerApplicationServices(application, PLUGIN_PATH)
     LiveBytecodeRegistryKeys.install()
     installJavaAnnotationPackages(application)
+    installProjectRootTestSourcesFilter(application)
+    if (!application.extensionArea.hasExtensionPoint(RootType.ROOT_EP.name)) {
+      CoreApplicationEnvironment.registerExtensionPoint(application.extensionArea, RootType.ROOT_EP, RootType::class.java)
+    }
+    application.registerService(ScratchFileService::class.java, LiveScratchFileService())
     application.registerService(ForcefulReparseModificationTracker::class.java)
     CoreApplicationEnvironment.registerExtensionPoint(
         application.extensionArea, BytecodeAnalysisSuppressor.EP_NAME, BytecodeAnalysisSuppressor::class.java,
@@ -361,6 +372,12 @@ internal class LiveAnalysisServiceRegistrar(
     if (inspectionMergerPoint.extensionList.none { it is ConstantValueInspectionMerger }) {
       inspectionMergerPoint.registerExtension(ConstantValueInspectionMerger(), application)
     }
+    if (inspectionMergerPoint.extensionList.none { it is DataFlowInspectionMerger }) {
+      inspectionMergerPoint.registerExtension(DataFlowInspectionMerger(), application)
+    }
+    CoreApplicationEnvironment.registerApplicationDynamicExtensionPoint(
+        TestFramework.EXTENSION_NAME.name, TestFramework::class.java,
+    )
     if (!application.extensionArea.hasExtensionPoint(ReadWriteAccessDetector.EP_NAME.name)) {
       CoreApplicationEnvironment.registerExtensionPoint(
           application.extensionArea,
@@ -502,8 +519,10 @@ internal class LiveAnalysisServiceRegistrar(
         MethodReferencesSearch.EP_NAME.name,
         QueryExecutor::class.java,
     )
-    application.extensionArea.getExtensionPoint(MethodReferencesSearch.EP_NAME)
-        .registerExtension(MethodUsagesSearcher(), application)
+    application.extensionArea.getExtensionPoint(MethodReferencesSearch.EP_NAME).apply {
+      registerExtension(MethodUsagesSearcher(), application)
+      registerExtension(LiveKotlinPropertyAccessorsSearcher(), application)
+    }
     CoreApplicationEnvironment.registerExtensionPoint(
         application.extensionArea,
         ReferencesSearch.EP_NAME.name,
@@ -524,6 +543,9 @@ internal class LiveAnalysisServiceRegistrar(
         application.extensionArea,
         CustomPropertyScopeProvider.EP_NAME.name,
         CustomPropertyScopeProvider::class.java,
+    )
+    CoreApplicationEnvironment.registerApplicationDynamicExtensionPoint(
+        AliasingPsiTargetMapper.EP_NAME.name, AliasingPsiTargetMapper::class.java,
     )
     KlsLogs.info(
         "Kotlin Analysis official Java reference search extensions registered: application={}, references={}, methods={}",
@@ -599,6 +621,8 @@ internal class LiveAnalysisServiceRegistrar(
     project.registerService(ModuleManager::class.java, projectFileIndex.moduleManager)
     val projectFiles = LiveProjectFiles(projectContext, sourceRegistry)
     project.registerService(LiveProjectFiles::class.java, projectFiles)
+    val nullArguments = LiveJavaNullArgumentIndex(project, projectFiles, sourceRegistry)
+    project.registerService(LiveJavaNullArgumentIndex::class.java, nullArguments)
     val directInheritorsIndex = LiveJavaDirectInheritorsIndex(project, projectFiles, sourceRegistry)
     project.registerService(LiveJavaDirectInheritorsIndex::class.java, directInheritorsIndex)
     val fileBasedIndex = FileBasedIndex.getInstance() as LiveFileBasedIndex
@@ -612,6 +636,7 @@ internal class LiveAnalysisServiceRegistrar(
     Disposer.register(project, Disposable {
       fileBasedIndex.unbind(project)
       stubIndex.unbind(project)
+      nullArguments.close()
       directInheritorsIndex.close()
       annotationIndex.close()
       bytecodeRoots.close()
