@@ -521,6 +521,16 @@ currentFiles[path] = VersionedFile(edit.targetIdentity(), current.file)
     }
   }
 
+  fun processImportAliasFiles(name: String, scope: GlobalSearchScope, process: (KtFile) -> Boolean) {
+    for (record in metadataIndex.filesWithImportAliasFor(name)) {
+      ProgressManager.checkCanceled()
+      val file = currentFiles[record.path]?.file ?: throw ProcessCanceledException()
+      if (!scope.contains(file.viewProvider.virtualFile)) continue
+      if (!isCurrent(record.path, record.identity, file)) throw ProcessCanceledException()
+      if (!process(file)) return
+    }
+  }
+
   fun getKtFile(virtualFile: VirtualFile): KtFile? {
     val path = sourceRegistry.pathForVirtualFile(virtualFile)
         ?: if (virtualFile.isInLocalFileSystem) Path.of(virtualFile.path).normalize() else return null

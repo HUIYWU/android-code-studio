@@ -87,6 +87,8 @@ internal class LiveProjectFiles(
 
   fun activePath(file: VirtualFile): Path? = registry.pathForVirtualFile(file)
 
+  fun containsActiveFile(file: VirtualFile): Boolean = file.isValid && activePath(file)?.let(::belongsToContent) == true
+
   val modificationStamp: Long
     get() = fileSetRevision + registry.fileMappingRevision
 

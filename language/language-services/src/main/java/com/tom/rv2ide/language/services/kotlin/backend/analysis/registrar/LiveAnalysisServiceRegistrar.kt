@@ -134,10 +134,8 @@ import org.jetbrains.kotlin.com.intellij.psi.impl.search.MethodDeepestSuperSearc
 import org.jetbrains.kotlin.com.intellij.psi.impl.search.AllClassesSearchExecutor
 import org.jetbrains.kotlin.com.intellij.psi.impl.search.JavaClassInheritorsSearcher
 import org.jetbrains.kotlin.com.intellij.psi.impl.search.JavaOverridingMethodsSearcher
-import org.jetbrains.kotlin.com.intellij.psi.impl.search.MethodUsagesSearcher
 import org.jetbrains.kotlin.com.intellij.psi.impl.search.SearcherQueryExecutor
 import org.jetbrains.kotlin.com.intellij.psi.impl.search.CachesBasedRefSearcher
-import org.jetbrains.kotlin.com.intellij.psi.impl.search.NonPhysicalReferenceSearcher
 import org.jetbrains.kotlin.com.intellij.psi.impl.search.VariableInIncompleteCodeSearcher
 import org.jetbrains.kotlin.com.intellij.psi.impl.search.SimpleAccessorReferenceSearcher
 import org.jetbrains.kotlin.com.intellij.psi.impl.search.SPIReferencesSearcher
@@ -522,7 +520,7 @@ internal class LiveAnalysisServiceRegistrar(
         QueryExecutor::class.java,
     )
     application.extensionArea.getExtensionPoint(MethodReferencesSearch.EP_NAME).apply {
-      registerExtension(MethodUsagesSearcher(), application)
+      registerExtension(LiveMethodUsagesSearcher(), application)
       registerExtension(LiveKotlinPropertyAccessorsSearcher(), application)
       registerExtension(LiveKotlinSymbolicOperatorSearcher(), application)
     }
@@ -534,7 +532,8 @@ internal class LiveAnalysisServiceRegistrar(
     application.extensionArea.getExtensionPoint(ReferencesSearch.EP_NAME).apply {
       registerExtension(SearcherQueryExecutor(), application)
       registerExtension(CachesBasedRefSearcher(), application)
-      registerExtension(NonPhysicalReferenceSearcher(), application)
+      registerExtension(LiveKotlinMethodImportAliasSearcher(), application)
+      registerExtension(LiveNonIndexedReferenceSearcher(), application)
       registerExtension(VariableInIncompleteCodeSearcher(), application)
       registerExtension(SimpleAccessorReferenceSearcher(), application)
       registerExtension(SPIReferencesSearcher(), application)

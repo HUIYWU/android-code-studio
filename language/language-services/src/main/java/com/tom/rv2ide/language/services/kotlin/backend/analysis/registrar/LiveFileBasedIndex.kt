@@ -304,6 +304,11 @@ internal class LiveFileBasedIndex : FileBasedIndex() {
 
   private fun fileSets(project: Project?): Collection<LiveProjectFiles> = projectFiles(project).map { it.second }
 
+  fun coversActiveIdSearch(project: Project, file: VirtualFile): Boolean {
+    val files = checkNotNull(projects[project]) { "Analysis project file set is not registered" }
+    return files.containsActiveFile(file) && idInputFilter.acceptInput(IndexedFileImpl(file, project))
+  }
+
   private fun idSnapshot(project: Project, file: VirtualFile, stats: IdQueryStats? = null): IdSnapshot {
     val startedAt = if (stats != null) System.nanoTime() else 0L
     if (stats != null) stats.snapshots++

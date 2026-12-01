@@ -15,6 +15,7 @@ import org.jetbrains.kotlin.psi.KtCallableDeclaration
 import org.jetbrains.kotlin.psi.KtClassLikeDeclaration
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDeclaration
+import org.jetbrains.kotlin.psi.KtDestructuringDeclaration
 import org.jetbrains.kotlin.psi.KtDestructuringDeclarationEntry
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtForExpression
@@ -344,6 +345,23 @@ internal class KotlinSourceMetadataIndex {
     result
   }
 
+  fun filesWithImportAliasFor(name: String): List<KotlinSourceFileMetadata> = synchronized(lock) {
+    val namedPaths = usageNameToPaths[name] ?: return@synchronized emptyList()
+    val (candidates, required) = if (namedPaths.size <= aliasImportPaths.size) {
+      namedPaths to aliasImportPaths
+    } else {
+      aliasImportPaths to namedPaths
+    }
+    val suffix = ".$name"
+    buildList {
+      for (path in candidates) {
+        if (path !in required) continue
+        val record = records.getValue(path)
+        if (record.aliasImports.any { it.fqName.endsWith(suffix) }) add(record)
+      }
+    }
+  }
+
   fun operatorSites(key: String): List<KotlinOperatorSites> = synchronized(lock) {
     operatorSitesByKey[key]?.values?.toList().orEmpty()
   }
@@ -477,6 +495,9 @@ internal class KotlinSourceMetadataIndex {
 
           override fun visitArrayAccessExpression(expression: KtArrayAccessExpression) {
             conventionMask = conventionMask or ReferenceConventions.ARRAY_ACCESS
+            expression.leftBracket?.let { bracket ->
+              operatorOffsets.getOrPut(KotlinSymbolicOperators.INDEXED_ACCESS_KEY) { IntArrayList(1) }.add(bracket.textOffset)
+            }
             super.visitArrayAccessExpression(expression)
           }
 
@@ -490,6 +511,13 @@ internal class KotlinSourceMetadataIndex {
             super.visitUnaryExpression(expression)
           }
 
+          override fun visitDestructuringDeclaration(declaration: KtDestructuringDeclaration) {
+            declaration.lPar?.let { opening ->
+              operatorOffsets.getOrPut(KotlinSymbolicOperators.DESTRUCTURING_KEY) { IntArrayList(1) }.add(opening.textOffset)
+            }
+            super.visitDestructuringDeclaration(declaration)
+          }
+
           override fun visitDestructuringDeclarationEntry(entry: KtDestructuringDeclarationEntry) {
             conventionMask = conventionMask or ReferenceConventions.DESTRUCTURING
             super.visitDestructuringDeclarationEntry(entry)
@@ -497,16 +525,23 @@ internal class KotlinSourceMetadataIndex {
 
           override fun visitForExpression(expression: KtForExpression) {
             conventionMask = conventionMask or ReferenceConventions.FOR_LOOP
+            expression.inKeyword?.let { keyword ->
+              operatorOffsets.getOrPut(KotlinSymbolicOperators.ITERATION_KEY) { IntArrayList(1) }.add(keyword.textOffset)
+            }
             super.visitForExpression(expression)
           }
 
           override fun visitPropertyDelegate(delegate: KtPropertyDelegate) {
             conventionMask = conventionMask or ReferenceConventions.DELEGATE
+            operatorOffsets.getOrPut(KotlinSymbolicOperators.DELEGATION_KEY) { IntArrayList(1) }.add(delegate.byKeywordNode.startOffset)
             super.visitPropertyDelegate(delegate)
           }
 
           override fun visitCallExpression(expression: KtCallExpression) {
             conventionMask = conventionMask or ReferenceConventions.INVOKE
+            KotlinSymbolicOperators.invokeOffset(expression)?.let { offset ->
+              operatorOffsets.getOrPut(KotlinSymbolicOperators.INVOKE_KEY) { IntArrayList(1) }.add(offset)
+            }
             super.visitCallExpression(expression)
           }
         }

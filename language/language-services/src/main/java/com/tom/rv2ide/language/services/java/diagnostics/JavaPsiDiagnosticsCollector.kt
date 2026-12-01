@@ -60,6 +60,7 @@ import org.jetbrains.kotlin.com.intellij.codeInspection.miscGenerics.RawUseOfPar
 import org.jetbrains.kotlin.com.intellij.codeInspection.reflectiveAccess.JavaReflectionInvocationInspection
 import org.jetbrains.kotlin.com.intellij.codeInspection.reflectiveAccess.JavaReflectionMemberAccessInspection
 import org.jetbrains.kotlin.com.intellij.codeInspection.sillyAssignment.SillyAssignmentInspection
+import org.jetbrains.kotlin.com.intellij.codeInspection.unusedReturnValue.UnusedReturnValue
 import org.jetbrains.kotlin.com.intellij.profile.codeInspection.InspectionProjectProfileManager
 import org.jetbrains.kotlin.com.intellij.psi.PsiNameIdentifierOwner
 import org.jetbrains.kotlin.com.intellij.psi.PsiPatternVariable
@@ -133,6 +134,7 @@ internal object JavaPsiDiagnosticsCollector {
         as UnusedDeclarationInspectionBase
     val inspections = listOf(
         unused.sharedLocalInspectionTool,
+        checkNotNull(UnusedReturnValue().sharedLocalInspectionTool),
         UnusedLabelInspection(),
         DefUseInspection(),
         ConstantValueInspection(),
