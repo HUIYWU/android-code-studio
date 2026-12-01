@@ -34,6 +34,7 @@ import org.jetbrains.kotlin.com.intellij.psi.impl.cache.impl.id.IdIndexEntry
 import org.jetbrains.kotlin.com.intellij.psi.impl.cache.impl.id.IdIndexer
 import org.jetbrains.kotlin.com.intellij.psi.impl.cache.impl.id.IdTableBuilding
 import org.jetbrains.kotlin.com.intellij.psi.impl.cache.impl.idCache.JavaIdIndexer
+import org.jetbrains.kotlin.com.intellij.psi.search.EverythingGlobalScope
 import org.jetbrains.kotlin.com.intellij.psi.search.GlobalSearchScope
 import org.jetbrains.kotlin.com.intellij.psi.search.ProjectScope
 import org.jetbrains.kotlin.com.intellij.psi.search.SearchRequestCollector
@@ -251,14 +252,14 @@ class JavaPsiRemoveUnusedThrowsCapabilityTest {
                   ))
                   assertEquals(setOf(virtualFile), hits.toSet())
                   val liveIndex = index as LiveFileBasedIndex
-                  class CountingScope : GlobalSearchScope(environment.project) {
+                  class CountingScope(private val libraries: Boolean = false) : GlobalSearchScope(environment.project) {
                     var visits = 0
                     override fun contains(file: VirtualFile): Boolean {
                       visits++
                       return file === virtualFile
                     }
                     override fun isSearchInModuleContent(module: Module): Boolean = true
-                    override fun isSearchInLibraries(): Boolean = false
+                    override fun isSearchInLibraries(): Boolean = libraries
                   }
                   val queryScope = CountingScope()
                   val second = IdIndexEntry("publicThrows1501", true)
@@ -298,7 +299,17 @@ class JavaPsiRemoveUnusedThrowsCapabilityTest {
                     ))
                     assertEquals(setOf(virtualFile), allCached.toSet())
                     assertEquals(1, queryScope.visits)
+                    val effectiveScope = queryScope.intersectWith(CountingScope()).intersectWith(scope)
+                    queryScope.visits = 0
+                    assertEquals(setOf(virtualFile), index.getContainingFiles(IdIndex.NAME, present, effectiveScope).toSet())
+                    assertEquals(1, queryScope.visits)
+                    val withoutTarget = GlobalSearchScope.notScope(scope)
+                    queryScope.visits = 0
+                    assertTrue(index.getContainingFiles(IdIndex.NAME, present, queryScope.intersectWith(withoutTarget)).isEmpty())
+                    assertEquals(1, queryScope.visits)
                     val otherScope = CountingScope()
+                    assertTrue(index.getContainingFiles(IdIndex.NAME, present, otherScope.intersectWith(withoutTarget)).isEmpty())
+                    otherScope.visits = 0
                     assertEquals(setOf(virtualFile), index.getContainingFiles(IdIndex.NAME, present, otherScope).toSet())
                     assertEquals(fullScanVisits, otherScope.visits)
                     val rejectedFirstScope = CountingScope()
@@ -351,6 +362,54 @@ class JavaPsiRemoveUnusedThrowsCapabilityTest {
                     assertEquals(setOf(virtualFile), index.getContainingFiles(IdIndex.NAME, present, queryScope).toSet())
                   }
                   assertTrue(queryScope.visits > 1)
+
+                  val everything = EverythingGlobalScope(environment.project)
+                  val stoppedWarmupScope = CountingScope(libraries = true)
+                  liveIndex.withIdQueryCache {
+                    assertTrue(!index.processFilesContainingAllKeys(
+                        IdIndex.NAME, listOf(stopped), everything, null, Processor { false },
+                    ))
+                    assertEquals(setOf(virtualFile), index.getContainingFiles(IdIndex.NAME, second, stoppedWarmupScope).toSet())
+                    assertTrue(stoppedWarmupScope.visits > 1)
+                  }
+                  val wordScope = CountingScope(libraries = true)
+                  liveIndex.withIdQueryCache {
+                    assertTrue(virtualFile in index.getContainingFiles(IdIndex.NAME, present, everything))
+                    assertEquals(setOf(virtualFile), index.getContainingFiles(IdIndex.NAME, second, wordScope).toSet())
+                    assertTrue(wordScope.visits in 1 until stoppedWarmupScope.visits)
+                    assertEquals(setOf(data.getValue(second)), index.getValues(IdIndex.NAME, second, wordScope).toSet())
+                    assertTrue(index.getContainingFiles(IdIndex.NAME, absent, wordScope).isEmpty())
+                    assertTrue(index.getContainingFiles(IdIndex.NAME, second, wordScope.intersectWith(withoutTarget)).isEmpty())
+                    val andHits = ArrayList<VirtualFile>()
+                    assertTrue(index.processFilesContainingAllKeys(
+                        listOf(
+                            AllKeysQuery(IdIndex.NAME, listOf(second), Condition<Int> { it == data.getValue(second) }),
+                            AllKeysQuery(IdIndex.NAME, listOf(interrupted), null),
+                        ), wordScope, Processor { andHits.add(it); true },
+                    ))
+                    assertEquals(listOf(virtualFile), andHits)
+                    assertTrue(!index.processFilesContainingAllKeys(
+                        IdIndex.NAME, listOf(second), wordScope, null, Processor { false },
+                    ))
+                    var cancelled = false
+                    try {
+                      index.processFilesContainingAllKeys(
+                          IdIndex.NAME, listOf(second), wordScope, null,
+                          Processor { throw CancellationException("cancel word candidate probe") },
+                      )
+                    } catch (_: CancellationException) {
+                      cancelled = true
+                    }
+                    assertTrue(cancelled)
+                    queryScope.visits = 0
+                    assertEquals(setOf(virtualFile), index.getContainingFiles(IdIndex.NAME, second, queryScope).toSet())
+                    assertTrue(queryScope.visits > 1)
+
+                    index.requestReindex(virtualFile)
+                    wordScope.visits = 0
+                    assertEquals(setOf(virtualFile), index.getContainingFiles(IdIndex.NAME, second, wordScope).toSet())
+                    assertEquals(stoppedWarmupScope.visits, wordScope.visits)
+                  }
                 }
               })
             }

@@ -7,6 +7,7 @@ import org.jetbrains.kotlin.com.intellij.ide.highlighter.JavaFileType
 import org.jetbrains.kotlin.com.intellij.openapi.progress.ProgressManager
 import org.jetbrains.kotlin.com.intellij.openapi.vfs.StandardFileSystems
 import org.jetbrains.kotlin.com.intellij.openapi.vfs.VirtualFile
+import org.jetbrains.kotlin.com.intellij.openapi.vfs.local.CoreLocalFileSystem
 import org.jetbrains.kotlin.com.intellij.psi.search.GlobalSearchScope
 import org.jetbrains.kotlin.com.intellij.psi.util.JavaImplicitClassUtil
 import org.jetbrains.kotlin.com.intellij.util.Processor
@@ -37,10 +38,13 @@ internal class LiveProjectFiles(
     var activeFiles: Int = 0
     var activeScopeRejected: Int = 0
     var processed: Int = 0
-    var virtualFileNs: Long = 0L
+    var localVirtualFileNs: Long = 0L
+    var archiveVirtualFileNs: Long = 0L
+    val virtualFileNs: Long get() = localVirtualFileNs + archiveVirtualFileNs
     var scopeNs: Long = 0L
     var archiveFileHits: Int = 0
     var virtualFileLookups: Int = 0
+    var localVirtualFileLookups: Int = 0
   }
 
   private data class Entry(val path: Path, val archiveEntry: String? = null) {
@@ -48,8 +52,11 @@ internal class LiveProjectFiles(
 
     fun virtualFile(stats: ProcessStats?): VirtualFile? {
       if (archiveEntry == null) {
-        if (stats != null) stats.virtualFileLookups++
-        return StandardFileSystems.local().findFileByPath(path.toString())
+        stats?.let {
+          it.virtualFileLookups++
+          it.localVirtualFileLookups++
+        }
+        return (StandardFileSystems.local() as CoreLocalFileSystem).findFileByNioFile(path)
       }
       archiveFile?.let {
         if (stats != null) stats.archiveFileHits++
@@ -174,7 +181,11 @@ internal class LiveProjectFiles(
           }
           val virtualFileStartedAt = if (timeFiles) System.nanoTime() else 0L
           val file = entry.virtualFile(stats)
-          if (timeFiles && stats != null) stats.virtualFileNs += System.nanoTime() - virtualFileStartedAt
+          if (timeFiles && stats != null) {
+            val elapsed = System.nanoTime() - virtualFileStartedAt
+            if (entry.archiveEntry == null) stats.localVirtualFileNs += elapsed
+            else stats.archiveVirtualFileNs += elapsed
+          }
           if (file == null) {
             stats?.missingVirtualFiles = stats?.missingVirtualFiles?.plus(1) ?: 0
             continue
