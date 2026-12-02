@@ -410,6 +410,20 @@ class JavaPsiRemoveUnusedThrowsCapabilityTest {
                     assertEquals(setOf(virtualFile), index.getContainingFiles(IdIndex.NAME, second, wordScope).toSet())
                     assertEquals(stoppedWarmupScope.visits, wordScope.visits)
                   }
+
+                  val intersectionWarmup = CountingScope(libraries = true)
+                  val intersectionScope = intersectionWarmup.intersectWith(everything)
+                  val intersectionReader = CountingScope(libraries = true)
+                  liveIndex.withIdQueryCache {
+                    assertEquals(setOf(virtualFile), index.getContainingFiles(IdIndex.NAME, second, intersectionScope).toSet())
+                    val intersectionWarmupVisits = intersectionWarmup.visits
+                    assertTrue(intersectionWarmupVisits > 1)
+                    assertEquals(setOf(virtualFile), index.getContainingFiles(IdIndex.NAME, present, intersectionReader).toSet())
+                    assertTrue(intersectionReader.visits in 1 until intersectionWarmupVisits)
+                    val contentOnlyScope = CountingScope(libraries = false)
+                    assertEquals(setOf(virtualFile), index.getContainingFiles(IdIndex.NAME, present, contentOnlyScope).toSet())
+                    assertEquals(1, contentOnlyScope.visits)
+                  }
                 }
               })
             }

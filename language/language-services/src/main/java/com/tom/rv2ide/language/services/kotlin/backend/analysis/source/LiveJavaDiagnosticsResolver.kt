@@ -101,9 +101,16 @@ internal class LiveJavaDiagnosticsResolver(
             stage = "java-diagnostics"
             withJavaDiagnosticProgress(snapshotChecker) {
               (FileBasedIndex.getInstance() as LiveFileBasedIndex).withIdQueryCache {
-                JavaPsiDiagnosticsCollector.collect(
+                val collected = JavaPsiDiagnosticsCollector.collect(
                     psiFile, normalized, documentVersion, documentRevision, snapshotChecker,
                 )
+                if (trace) {
+                  KlsLogs.info(
+                      "Java diagnostics full collect: file={}, revision={}, diagnostics={}",
+                      normalized, documentRevision, collected.items.size,
+                  )
+                }
+                collected.items
               }
             }.also {
               if (trace) {

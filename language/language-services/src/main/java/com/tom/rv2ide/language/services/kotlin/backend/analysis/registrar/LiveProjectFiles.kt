@@ -11,8 +11,10 @@ import org.jetbrains.kotlin.com.intellij.openapi.vfs.local.CoreLocalFileSystem
 import org.jetbrains.kotlin.com.intellij.psi.search.GlobalSearchScope
 import org.jetbrains.kotlin.com.intellij.psi.util.JavaImplicitClassUtil
 import org.jetbrains.kotlin.com.intellij.util.Processor
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.ZipFile
 
@@ -45,10 +47,12 @@ internal class LiveProjectFiles(
     var archiveFileHits: Int = 0
     var virtualFileLookups: Int = 0
     var localVirtualFileLookups: Int = 0
+    var localVirtualFileHits: Int = 0
   }
 
   private data class Entry(val path: Path, val archiveEntry: String? = null) {
     @Volatile private var archiveFile: VirtualFile? = null
+    @Volatile private var localFile: VirtualFile? = null
 
     fun virtualFile(stats: ProcessStats?): VirtualFile? {
       if (archiveEntry == null) {
@@ -56,7 +60,15 @@ internal class LiveProjectFiles(
           it.virtualFileLookups++
           it.localVirtualFileLookups++
         }
-        return (StandardFileSystems.local() as CoreLocalFileSystem).findFileByNioFile(path)
+        localFile?.let { cached ->
+          if (exists()) {
+            stats?.let { it.localVirtualFileHits++ }
+            return cached
+          }
+          localFile = null
+          return null
+        }
+        return (StandardFileSystems.local() as CoreLocalFileSystem).findFileByNioFile(path)?.also { localFile = it }
       }
       archiveFile?.let {
         if (stats != null) stats.archiveFileHits++
@@ -64,6 +76,13 @@ internal class LiveProjectFiles(
       }
       if (stats != null) stats.virtualFileLookups++
       return StandardFileSystems.jar().findFileByPath("$path!/$archiveEntry").also { archiveFile = it }
+    }
+
+    private fun exists(): Boolean = try {
+      Files.readAttributes(path, BasicFileAttributes::class.java)
+      true
+    } catch (_: IOException) {
+      false
     }
   }
 
@@ -139,7 +158,14 @@ internal class LiveProjectFiles(
       processor: Processor<in VirtualFile>,
       stats: ProcessStats,
       names: Set<String>? = null,
-  ): Boolean = process(scope, names, null, stats, processor)
+      onScopeRejected: ((VirtualFile) -> Unit)? = null,
+  ): Boolean = process(scope, names, null, stats, processor, onScopeRejected = onScopeRejected)
+
+  internal fun processEnumerated(
+      scope: GlobalSearchScope?,
+      processor: Processor<in VirtualFile>,
+      onScopeRejected: (VirtualFile) -> Unit,
+  ): Boolean = process(scope, null, null, null, processor, onScopeRejected = onScopeRejected)
 
   private fun process(
       scope: GlobalSearchScope?,
@@ -148,6 +174,7 @@ internal class LiveProjectFiles(
       stats: ProcessStats?,
       processor: Processor<in VirtualFile>,
       javaRoots: List<Path>? = null,
+      onScopeRejected: ((VirtualFile) -> Unit)? = null,
   ): Boolean {
     val timeFiles = stats?.timeFiles == true
     val active = registry.virtualFilesSnapshot()
@@ -203,6 +230,7 @@ internal class LiveProjectFiles(
           if (timeFiles && stats != null) stats.scopeNs += System.nanoTime() - scopeStartedAt
           if (!inScope) {
             stats?.scopeRejected = stats?.scopeRejected?.plus(1) ?: 0
+            onScopeRejected?.invoke(file)
             continue
           }
           stats?.processed = stats?.processed?.plus(1) ?: 0
@@ -231,6 +259,7 @@ internal class LiveProjectFiles(
       if (timeFiles && stats != null) stats.scopeNs += System.nanoTime() - scopeStartedAt
       if (!inScope) {
         stats?.activeScopeRejected = stats?.activeScopeRejected?.plus(1) ?: 0
+        onScopeRejected?.invoke(file)
         continue
       }
       stats?.processed = stats?.processed?.plus(1) ?: 0

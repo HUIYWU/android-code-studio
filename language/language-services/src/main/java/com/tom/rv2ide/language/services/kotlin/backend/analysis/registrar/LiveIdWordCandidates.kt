@@ -59,7 +59,10 @@ internal class LiveIdWordCandidates private constructor(
       files.clear()
     }
 
-    fun finish(): LiveIdWordCandidates? = postings?.let { LiveIdWordCandidates(files, it, size) }
+    fun finish(): LiveIdWordCandidates? {
+      val data = postings ?: return null
+      return LiveIdWordCandidates(files, data.copyOf(size), size)
+    }
   }
 
   private class Range(val entry: IdIndexEntry, val word: Long, val start: Int, val end: Int)

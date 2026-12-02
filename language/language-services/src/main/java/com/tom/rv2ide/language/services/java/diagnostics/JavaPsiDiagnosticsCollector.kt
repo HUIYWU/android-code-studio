@@ -13,7 +13,6 @@ import com.tom.rv2ide.lsp.models.LineIndex
 import com.tom.rv2ide.models.Range
 import com.tom.rv2ide.progress.ICancelChecker
 import java.nio.file.Path
-import java.util.concurrent.CancellationException
 import org.jetbrains.kotlin.com.intellij.codeInspection.CapturingCleanerInspection
 import org.jetbrains.kotlin.com.intellij.codeInspection.ClassGetClassInspection
 import org.jetbrains.kotlin.com.intellij.codeInspection.ComparatorResultComparisonInspection
@@ -111,13 +110,15 @@ internal object JavaPsiDiagnosticsCollector {
     override fun getDefaultGroupDisplayName(): String? = null
   }
 
+  class CollectedDiagnostics(val items: List<DiagnosticItem>)
+
   fun collect(
       file: PsiJavaFile,
       path: Path,
       documentVersion: Int,
       documentRevision: Long,
       cancelChecker: ICancelChecker,
-  ): List<DiagnosticItem> {
+  ): CollectedDiagnostics {
     val trace = IdeLogConfig.shouldLogInfo()
     val startedAt = if (trace) System.nanoTime() else 0L
     var codeserverNs = 0L
@@ -194,12 +195,12 @@ internal object JavaPsiDiagnosticsCollector {
         override fun visitElement(element: PsiElement) {
           cancelChecker.abortIfCancelled()
           if (trace) elements++
-          inspectionRuns.forEach { run ->
+          for (run in inspectionRuns) {
+            val problemsBefore = run.holder.results.size
             if (!trace) {
               element.accept(run.visitor)
             } else {
               val method = if (run.tool is RedundantThrowsDeclarationLocalInspection) element as? PsiMethod else null
-              val problemsBefore = if (method != null) run.holder.results.size else 0
               val visitorStartedAt = System.nanoTime()
               var completed = false
               try {
@@ -278,21 +279,23 @@ internal object JavaPsiDiagnosticsCollector {
       }
     }
     val descriptorsStartedAt = if (trace) System.nanoTime() else 0L
+    val all = ArrayList<DiagnosticItem>(result.size + inspectionRuns.sumOf { it.holder.results.size })
+    all += result
     inspectionRuns.forEach { run ->
       run.holder.results.forEach { descriptor ->
         addInspectionDiagnostic(
-            descriptor, run.tool, lineIndex, path, documentVersion, documentRevision, cancelChecker, result,
+            descriptor, run.tool, lineIndex, path, documentVersion, documentRevision, cancelChecker, all,
         )
       }
     }
     JavaUnusedImportsInspection.inspect(file, cancelChecker) { inspection, descriptor ->
       addInspectionDiagnostic(
-          descriptor, inspection, lineIndex, path, documentVersion, documentRevision, cancelChecker, result,
+          descriptor, inspection, lineIndex, path, documentVersion, documentRevision, cancelChecker, all,
       )
     }
     val descriptorsNs = if (trace) System.nanoTime() - descriptorsStartedAt else 0L
     val sortStartedAt = if (trace) System.nanoTime() else 0L
-    val sorted = result.sortedWith(DiagnosticItem.START_COMPARATOR)
+    val sorted = all.sortedWith(DiagnosticItem.START_COMPARATOR)
     if (trace) {
       val now = System.nanoTime()
       KlsLogs.info(
@@ -301,7 +304,7 @@ internal object JavaPsiDiagnosticsCollector {
           descriptorsNs / 1_000L, (now - sortStartedAt) / 1_000L, sorted.size,
       )
     }
-    return sorted
+    return CollectedDiagnostics(sorted)
   }
 
   private fun toSyntaxDiagnostic(
@@ -628,7 +631,7 @@ internal object JavaPsiDiagnosticsCollector {
     result += item
   }
 
-  private data class InspectionRun(
+  private class InspectionRun(
       val tool: LocalInspectionTool,
       val holder: ProblemsHolder,
       val session: LocalInspectionToolSession,

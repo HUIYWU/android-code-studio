@@ -149,8 +149,9 @@ internal class LiveAnalysisEnvironment(
   private val javaPsiProjectAccess = LiveJavaPsiProjectAccess(this)
   val javaServicePsiResolver: LiveJavaPsiServiceResolver =
       LiveJavaPsiServiceResolver(javaPsiProjectAccess, javaPsiResolver::renderSignature)
-
   val javaDiagnosticsResolver: LiveJavaDiagnosticsResolver = LiveJavaDiagnosticsResolver(this)
+
+
   private val diagnosticFacadeServiceLazy = lazy(LazyThreadSafetyMode.PUBLICATION) {
     LLResolutionFacadeService(project)
   }
