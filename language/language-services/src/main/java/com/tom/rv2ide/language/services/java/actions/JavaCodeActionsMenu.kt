@@ -28,14 +28,8 @@ import com.tom.rv2ide.language.services.java.actions.common.UncommentAction
 import com.tom.rv2ide.language.services.java.actions.diagnostics.AddImportAction
 import com.tom.rv2ide.language.services.java.actions.diagnostics.AddThrowsAction
 import com.tom.rv2ide.language.services.java.actions.diagnostics.AutoFixImportsAction
-import com.tom.rv2ide.language.services.java.actions.diagnostics.CreateMissingMethodAction
-import com.tom.rv2ide.language.services.java.actions.diagnostics.FieldToBlockAction
 import com.tom.rv2ide.language.services.java.actions.diagnostics.ImplementAbstractMethodsAction
-import com.tom.rv2ide.language.services.java.actions.diagnostics.RemoveClassAction
-import com.tom.rv2ide.language.services.java.actions.diagnostics.RemoveMethodAction
-import com.tom.rv2ide.language.services.java.actions.diagnostics.RemoveUnusedThrowsAction
 import com.tom.rv2ide.language.services.java.actions.diagnostics.SuppressUncheckedWarningAction
-import com.tom.rv2ide.language.services.java.actions.diagnostics.VariableToStatementAction
 import com.tom.rv2ide.language.services.java.actions.generators.GenerateConstructorAction
 import com.tom.rv2ide.language.services.java.actions.generators.GenerateMissingConstructorAction
 import com.tom.rv2ide.language.services.java.actions.generators.GenerateSettersAndGettersAction
@@ -58,12 +52,6 @@ object JavaCodeActionsMenu : IActionsMenuProvider {
           AddImportAction(),
           AutoFixImportsAction(),
           ImplementAbstractMethodsAction(),
-          VariableToStatementAction(),
-          FieldToBlockAction(),
-          RemoveClassAction(),
-          RemoveMethodAction(),
-          RemoveUnusedThrowsAction(),
-          CreateMissingMethodAction(),
           SuppressUncheckedWarningAction(),
           AddThrowsAction(),
           GenerateSettersAndGettersAction(),

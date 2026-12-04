@@ -301,16 +301,10 @@
   <string name="action_generate_setters_getters">जेनरेट सेटर्स/गेटर्स</string>
   <string name="action_add_throws">एड \'थ्रोज\'</string>
   <string name="action_comment_line">कमेंट लाइन</string>
-  <string name="action_create_missing_method">मिसिंग मैथड बनाएं</string>
-  <string name="action_convert_to_block">ब्लॉक में कनवर्ट करें</string>
   <string name="action_generate_constructor">कंस्ट्रक्टर बनाएं</string>
   <string name="action_implement_abstract_methods">एब्सट्रेक्ट मैथड/मैथड्स इंप्लीमेंट करे</string>
-  <string name="action_remove_class">क्लास हटाएं</string>
-  <string name="action_remove_method">मैथड हटाएं</string>
-  <string name="action_remove_unused_throws">अप्रयुक्त थ्रोज हटाएं</string>
   <string name="action_suppress_unchecked_warning">\'अनचेक्ड\' चेतावनी को दबाएं</string>
   <string name="action_uncomment_line">अनकमेंट लाइन</string>
-  <string name="action_convert_to_statement">स्टेटमेंट में बदलें</string>
   <string name="msg_select_fields">फ़ील्डस चुनें</string>
   <string name="msg_no_fields_selected">कोई फ़ील्डस नहीं चुना गया</string>
   <string name="msg_no_fields_found">कोई फ़ील्डस नहीं मिला</string>

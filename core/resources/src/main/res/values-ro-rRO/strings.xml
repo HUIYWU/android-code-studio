@@ -301,16 +301,10 @@
   <string name="action_generate_setters_getters">Generează setters/getters</string>
   <string name="action_add_throws">Adaugă \'throws\'</string>
   <string name="action_comment_line">Comentează linia</string>
-  <string name="action_create_missing_method">Crearea metodei lipsă</string>
-  <string name="action_convert_to_block">Conversia în bloc</string>
   <string name="action_generate_constructor">Generarea constructorului</string>
   <string name="action_implement_abstract_methods">Implementarea metodei(metodelor) abstracte</string>
-  <string name="action_remove_class">Elimină clasa</string>
-  <string name="action_remove_method">Elimină metoda</string>
-  <string name="action_remove_unused_throws">Eliminați aruncările neutilizate</string>
   <string name="action_suppress_unchecked_warning">Suprima \'unchecked\' avertismentul</string>
   <string name="action_uncomment_line">Decomentează linia</string>
-  <string name="action_convert_to_statement">Conversie la instrucțiune</string>
   <string name="msg_select_fields">Selectarea câmpurilor</string>
   <string name="msg_no_fields_selected">Nu sunt selectate câmpuri</string>
   <string name="msg_no_fields_found">Nu s-au găsit câmpuri</string>

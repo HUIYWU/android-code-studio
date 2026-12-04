@@ -34,17 +34,9 @@ interface JavaPsiServiceResolver {
       params: JavaPsiAddUnhandledExceptionsParams,
   ): List<JavaPsiTextEdit>? = null
 
-  fun removeUnusedThrows(
-      params: JavaPsiRemoveUnusedThrowsParams,
-  ): JavaPsiTextEdit? = null
-
   fun removeUnusedImports(
       params: JavaPsiRemoveUnusedImportsParams,
   ): List<JavaPsiTextEdit>? = null
-
-  fun createMissingMethod(
-      params: JavaPsiUnresolvedMethodParams,
-  ): JavaPsiTextEdit? = null
 
   fun suppressUncheckedWarning(
       params: JavaPsiSuppressUncheckedWarningParams,
@@ -197,31 +189,11 @@ object JavaPsiServiceInterop {
   }
 
   @JvmStatic
-  fun removeUnusedThrows(params: JavaPsiRemoveUnusedThrowsParams): JavaPsiTextEdit? {
-    params.cancelChecker.abortIfCancelled()
-    val current = state.get()
-    val resolver = current.resolver ?: return null
-    val result = resolver.removeUnusedThrows(params)
-    params.cancelChecker.abortIfCancelled()
-    return if (state.get() === current) result else null
-  }
-
-  @JvmStatic
   fun removeUnusedImports(params: JavaPsiRemoveUnusedImportsParams): List<JavaPsiTextEdit>? {
     params.cancelChecker.abortIfCancelled()
     val current = state.get()
     val resolver = current.resolver ?: return null
     val result = resolver.removeUnusedImports(params)
-    params.cancelChecker.abortIfCancelled()
-    return if (state.get() === current) result else null
-  }
-
-  @JvmStatic
-  fun createMissingMethod(params: JavaPsiUnresolvedMethodParams): JavaPsiTextEdit? {
-    params.cancelChecker.abortIfCancelled()
-    val current = state.get()
-    val resolver = current.resolver ?: return null
-    val result = resolver.createMissingMethod(params)
     params.cancelChecker.abortIfCancelled()
     return if (state.get() === current) result else null
   }

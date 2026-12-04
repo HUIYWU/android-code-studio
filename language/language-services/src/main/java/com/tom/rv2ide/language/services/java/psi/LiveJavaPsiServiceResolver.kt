@@ -21,10 +21,8 @@ import com.tom.rv2ide.language.services.java.interop.JavaPsiFixImportsParams
 import com.tom.rv2ide.language.services.java.interop.JavaPsiFixImportsResult
 import com.tom.rv2ide.language.services.java.interop.JavaPsiGenerateImportsParams
 import com.tom.rv2ide.language.services.java.interop.JavaPsiResolveImportCandidatesParams
-import com.tom.rv2ide.language.services.java.interop.JavaPsiRemoveUnusedThrowsParams
 import com.tom.rv2ide.language.services.java.interop.JavaPsiRemoveUnusedImportsParams
 import com.tom.rv2ide.language.services.java.interop.JavaPsiSuppressUncheckedWarningParams
-import com.tom.rv2ide.language.services.java.interop.JavaPsiUnresolvedMethodParams
 import com.tom.rv2ide.language.services.java.interop.JavaPsiTextEdit
 import com.tom.rv2ide.language.services.java.interop.JavaPsiOverrideMethodsParams
 import com.tom.rv2ide.language.services.java.interop.JavaPsiOverrideMethodsResult
@@ -203,16 +201,6 @@ internal class LiveJavaPsiServiceResolver(
     }
   }
 
-  override fun removeUnusedThrows(params: JavaPsiRemoveUnusedThrowsParams): JavaPsiTextEdit? {
-    val target = params.diagnostic
-    if (target.documentVersion < 0 || target.documentRevision < 0L) return null
-    return projectAccess.withCurrentJavaFile(
-        target.file, target.documentVersion, target.documentRevision, params.cancelChecker,
-    ) { file ->
-      JavaPsiUnusedThrowsGeneration.generate(file, target, params.cancelChecker)
-    }
-  }
-
   override fun removeUnusedImports(params: JavaPsiRemoveUnusedImportsParams): List<JavaPsiTextEdit>? {
     if (params.documentVersion < 0 || params.documentRevision < 0L) return null
     return projectAccess.withCurrentJavaFile(
@@ -221,16 +209,6 @@ internal class LiveJavaPsiServiceResolver(
       withJavaDiagnosticProgress(params.cancelChecker) {
         JavaPsiUnusedImportsGeneration.generate(file, params)
       }
-    }
-  }
-
-  override fun createMissingMethod(params: JavaPsiUnresolvedMethodParams): JavaPsiTextEdit? {
-    val target = params.diagnostic
-    if (target.documentVersion < 0 || target.documentRevision < 0L) return null
-    return projectAccess.withCurrentJavaFile(
-        target.file, target.documentVersion, target.documentRevision, params.cancelChecker,
-    ) { file ->
-      JavaPsiMissingMethodGeneration.generate(file, target, params)
     }
   }
 

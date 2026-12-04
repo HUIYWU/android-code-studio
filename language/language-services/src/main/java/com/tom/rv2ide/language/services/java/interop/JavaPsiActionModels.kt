@@ -3,9 +3,7 @@ package com.tom.rv2ide.language.services.java.interop
 import com.tom.rv2ide.language.services.java.diagnostics.JavaAbstractMethodsDiagnostic
 import com.tom.rv2ide.language.services.java.diagnostics.JavaUnhandledExceptionDiagnostic
 import com.tom.rv2ide.language.services.java.diagnostics.JavaUncheckedWarningDiagnostic
-import com.tom.rv2ide.language.services.java.diagnostics.JavaUnresolvedMethodDiagnostic
 import com.tom.rv2ide.language.services.java.diagnostics.JavaUnresolvedTypeDiagnostic
-import com.tom.rv2ide.language.services.java.diagnostics.JavaUnusedThrowsDiagnostic
 import com.tom.rv2ide.models.Range
 import com.tom.rv2ide.progress.ICancelChecker
 import com.tom.rv2ide.projects.ModuleProject
@@ -159,23 +157,12 @@ class JavaPsiAddUnhandledExceptionsParams internal constructor(
     internal val diagnostic: JavaUnhandledExceptionDiagnostic,
     @JvmField val cancelChecker: ICancelChecker,
 )
-class JavaPsiRemoveUnusedThrowsParams internal constructor(
-    internal val diagnostic: JavaUnusedThrowsDiagnostic,
-    @JvmField val cancelChecker: ICancelChecker,
-)
 class JavaPsiRemoveUnusedImportsParams(
     @JvmField val file: Path,
     @JvmField val documentVersion: Int,
     @JvmField val documentRevision: Long,
     @JvmField val cancelChecker: ICancelChecker,
 )
-class JavaPsiUnresolvedMethodParams internal constructor(
-    internal val diagnostic: JavaUnresolvedMethodDiagnostic,
-    @JvmField val indentationTabSize: Int,
-    @JvmField val useSoftTabs: Boolean,
-    @JvmField val cancelChecker: ICancelChecker,
-)
-
 class JavaPsiSuppressUncheckedWarningParams internal constructor(
     internal val diagnostic: JavaUncheckedWarningDiagnostic,
     @JvmField val cancelChecker: ICancelChecker,

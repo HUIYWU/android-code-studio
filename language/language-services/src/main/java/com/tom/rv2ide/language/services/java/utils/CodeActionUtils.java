@@ -29,8 +29,6 @@ import com.tom.rv2ide.lsp.models.CodeActionItem;
 import com.tom.rv2ide.models.Position;
 import com.tom.rv2ide.models.Range;
 import java.io.IOException;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import jdkx.lang.model.element.ExecutableElement;
 import jdkx.lang.model.element.TypeElement;
 import jdkx.tools.Diagnostic;
@@ -44,19 +42,11 @@ import openjdk.source.util.TreePath;
 import openjdk.source.util.Trees;
 import openjdk.tools.javac.util.JCDiagnostic;
 import org.jetbrains.annotations.Contract;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * @author Akash Yadav
  */
 public class CodeActionUtils {
-
-  private static final Pattern NOT_THROWN_EXCEPTION =
-      Pattern.compile("^'((\\w+\\.)*\\w+)' is not thrown");
-  private static final Pattern UNREPORTED_EXCEPTION =
-      Pattern.compile("unreported exception ((\\w+\\.)*\\w+)");
-  private static final Logger LOG = LoggerFactory.getLogger(CodeActionUtils.class);
 
   public static CodeActionItem createQuickFix(
       final CompilerProvider compiler, String title, Rewrite rewrite) {
@@ -66,13 +56,6 @@ public class CodeActionUtils {
     }
 
     return ((Rewrite) rewrite).asCodeActions(compiler, title);
-  }
-
-  public static boolean isInMethod(@NonNull CompileTask task, @NonNull java.nio.file.Path file,
-      long cursor) {
-    final CompilationUnitTree root = task.root(file);
-    MethodTree method = new FindMethodDeclarationAt(task.task).scan(root, cursor);
-    return method != null;
   }
 
   public static boolean isBlankLine(@NonNull CompilationUnitTree root, long cursor) {
@@ -167,24 +150,6 @@ public class CodeActionUtils {
     final TreePath path = trees.getPath(root, tree);
     final ExecutableElement method = (ExecutableElement) trees.getElement(path);
     return new MethodPtr(task.task, method);
-  }
-
-  public static String extractNotThrownExceptionName(String message) {
-    final Matcher matcher = NOT_THROWN_EXCEPTION.matcher(message);
-    if (!matcher.find()) {
-      LOG.warn("`{}` doesn't match `{}`", message, NOT_THROWN_EXCEPTION);
-      return "";
-    }
-    return matcher.group(1);
-  }
-
-  public static String extractExceptionName(String message) {
-    final Matcher matcher = UNREPORTED_EXCEPTION.matcher(message);
-    if (!matcher.find()) {
-      LOG.warn("`{}` doesn't match `{}`", message, UNREPORTED_EXCEPTION);
-      return "";
-    }
-    return matcher.group(1);
   }
 
   @NonNull

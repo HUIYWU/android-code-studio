@@ -23,7 +23,6 @@ import com.tom.rv2ide.language.services.java.compiler.CompilerProvider;
 import com.tom.rv2ide.language.services.java.rewrite.AddImport;
 import com.tom.rv2ide.lsp.models.TextEdit;
 import com.tom.rv2ide.models.Position;
-import com.tom.rv2ide.models.Range;
 import com.tom.rv2ide.projects.util.StringSearch;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -48,7 +47,6 @@ import openjdk.source.tree.MethodTree;
 import openjdk.source.tree.Tree;
 import openjdk.source.util.JavacTask;
 import openjdk.source.util.SourcePositions;
-import openjdk.source.util.TreePath;
 import openjdk.source.util.Trees;
 import org.slf4j.LoggerFactory;
 public class EditHelper {
@@ -79,23 +77,6 @@ public class EditHelper {
 
     final var filePackage = StringSearch.packageName(file);
     return filePackage != null && filePackage.equals(pkgName);
-  }
-
-  public static TextEdit removeTree(final JavacTask task, final CompilationUnitTree root,
-                                    final Tree remove
-  ) {
-    SourcePositions pos = Trees.instance(task).getSourcePositions();
-    LineMap lines = root.getLineMap();
-    long start = pos.getStartPosition(root, remove);
-    long end = pos.getEndPosition(root, remove);
-    int startLine = (int) lines.getLineNumber(start);
-    int startColumn = (int) lines.getColumnNumber(start);
-    Position startPos = new Position(startLine - 1, startColumn - 1);
-    int endLine = (int) lines.getLineNumber(end);
-    int endColumn = (int) lines.getColumnNumber(end);
-    Position endPos = new Position(endLine - 1, endColumn - 1);
-    Range range = new Range(startPos, endPos);
-    return new TextEdit(range, "");
   }
 
   public static String printMethod(final ExecutableElement method,
@@ -193,15 +174,6 @@ public class EditHelper {
     return new Position(line - 1, 0);
   }
 
-  public static Position insertAfter(final JavacTask task, final CompilationUnitTree root,
-                                     final Tree member
-  ) {
-    SourcePositions pos = Trees.instance(task).getSourcePositions();
-    LineMap lines = root.getLineMap();
-    long end = pos.getEndPosition(root, member);
-    int line = (int) lines.getLineNumber(end);
-    return new Position(line, 0);
-  }
   public static Position insertAtEndOfClass(JavacTask task, CompilationUnitTree root, ClassTree leaf
   ) {
     SourcePositions pos = Trees.instance(task).getSourcePositions();

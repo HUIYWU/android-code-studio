@@ -1,7 +1,6 @@
 package com.tom.rv2ide.language.services.java.psi
 
 import com.tom.rv2ide.app.BaseApplication
-import com.tom.rv2ide.language.services.java.diagnostics.JavaUnusedSymbolDiagnostic
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.KotlinAnalysisTestSupport.analysisApiJar
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.KotlinAnalysisTestSupport.fixturePath
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.KotlinAnalysisTestSupport.prepareAnalysisPaths
@@ -231,14 +230,22 @@ class JavaPsiUnusedAssignmentInspectionCapabilityTest {
                 initializer("candidate", "55"), assignment("state", "66"),
             ), warnings)
             assertTrue(warnings.all { it.extra.javaClass == Any::class.java })
-            assertEquals(listOf("unreferenced"), initial.mapNotNull(JavaUnusedSymbolDiagnostic::from).map { it.name })
+            val unused = initial.single { it.code == "unused" }
+            val unusedStart = content.indexOf("unreferenced")
+            assertEquals(Range(index.indexToPosition(unusedStart), index.indexToPosition(unusedStart + "unreferenced".length)), unused.range)
+            assertEquals(Any::class.java, unused.extra.javaClass)
             assertPsiLookups(1, 3201L, "state", expectAnnotation = true)
 
             changeDocument(path, content, edited, version = 2, revision = 3202L)
             environment.javaFiles.refresh(path)
             val updated = diagnostics(2, 3202L)
             assertEquals(emptyList<DiagnosticItem>(), updated.filter { it.code == "UnusedAssignment" })
-            assertEquals(listOf("unreferenced"), updated.mapNotNull(JavaUnusedSymbolDiagnostic::from).map { it.name })
+            val updatedUnused = updated.single { it.code == "unused" }
+            val updatedIndex = LineIndex.from(edited)
+            val updatedStart = edited.indexOf("unreferenced")
+            assertEquals(unused.message, updatedUnused.message)
+            assertEquals(Range(updatedIndex.indexToPosition(updatedStart), updatedIndex.indexToPosition(updatedStart + "unreferenced".length)), updatedUnused.range)
+            assertEquals(Any::class.java, updatedUnused.extra.javaClass)
             assertPsiLookups(2, 3202L, null, expectAnnotation = false)
             assertNull(resolver.diagnostics(path, ICancelChecker.NOOP, 1, 3201L))
             AnalysisApiGuard.withAccess(ICancelChecker.NOOP) {

@@ -301,16 +301,10 @@
   <string name="action_generate_setters_getters">Setter/getter oluştur</string>
   <string name="action_add_throws">\'throws\' ekle</string>
   <string name="action_comment_line">Yorum satırına dönüştür</string>
-  <string name="action_create_missing_method">Eksik metodu oluştur</string>
-  <string name="action_convert_to_block">Bloğa dönüştür</string>
   <string name="action_generate_constructor">Yapıcı oluştur</string>
   <string name="action_implement_abstract_methods">Soyut metod(lar)ı tanımla</string>
-  <string name="action_remove_class">Sınıfı sil</string>
-  <string name="action_remove_method">Metodu sil</string>
-  <string name="action_remove_unused_throws">Kullanılmayan throws belirtecini sil</string>
   <string name="action_suppress_unchecked_warning">\'Kontrol edilmemiş\' uyarısını bastır</string>
   <string name="action_uncomment_line">Normal satıra dönüştür</string>
-  <string name="action_convert_to_statement">Açıklamaya dönüştür</string>
   <string name="msg_select_fields">Alanları seç</string>
   <string name="msg_no_fields_selected">Hiçbir alan seçilmedi</string>
   <string name="msg_no_fields_found">Hiçbir alan bulunamadı</string>

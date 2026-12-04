@@ -16,36 +16,23 @@
  */
 package com.tom.rv2ide.language.services.java.providers
 
-import com.tom.rv2ide.common.logging.IdeLogConfig
 import com.tom.rv2ide.language.compiler.javac.util.JavaDiagnosticUtils
 import com.tom.rv2ide.language.services.java.compiler.CompileTask
 import com.tom.rv2ide.language.services.java.diagnostics.JavaAbstractMethodsDiagnostic
 import com.tom.rv2ide.language.services.java.models.DiagnosticCode
-import com.tom.rv2ide.language.services.java.models.DiagnosticCode.EMPTY_BLOCK
-import com.tom.rv2ide.language.services.java.models.DiagnosticCode.UNUSED_THROWS
-import com.tom.rv2ide.language.services.java.visitors.DiagnosticVisitor
 import com.tom.rv2ide.lsp.models.DiagnosticItem
 import com.tom.rv2ide.lsp.models.DiagnosticSeverity
 import com.tom.rv2ide.lsp.models.DiagnosticSeverity.WARNING
 import com.tom.rv2ide.models.Range
 import com.tom.rv2ide.progress.ProgressManager.Companion.abortIfCancelled
-import com.tom.rv2ide.projects.FileManager
 import com.tom.rv2ide.utils.DocumentUtils.isSameFile
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.Locale
-import java.util.regex.Pattern
-import jdkx.lang.model.element.Element
 import jdkx.tools.Diagnostic
 import jdkx.tools.JavaFileObject
-import openjdk.source.tree.BlockTree
-import openjdk.source.tree.ClassTree
 import openjdk.source.tree.CompilationUnitTree
 import openjdk.source.tree.LineMap
-import openjdk.source.tree.MethodTree
-import openjdk.source.tree.VariableTree
-import openjdk.source.util.TreePath
-import openjdk.source.util.Trees
 import openjdk.tools.javac.tree.JCTree.JCClassDecl
 
 /**
@@ -94,55 +81,9 @@ object DiagnosticsProvider {
     }
     addCompilerErrors(task, root, result, sourcePath, documentVersion, documentRevision)
     abortIfCancelled()
-    addDiagnosticsByVisiting(task, root, result)
-    abortIfCancelled()
 
     return result
 
-  }
-
-  private fun addDiagnosticsByVisiting(
-      task: CompileTask,
-      root: CompilationUnitTree,
-      result: MutableList<DiagnosticItem>,
-  ) {
-    val notThrown = mutableMapOf<TreePath?, String>()
-    val scanner = DiagnosticVisitor(task.task)
-    scanner.scan(root, notThrown)
-    for (unusedEl in scanner.notUsed()) {
-      warnUnused(task, unusedEl)?.also { result.add(it) }
-    }
-
-    for (location in notThrown.keys) {
-      result.add(warnNotThrown(task, notThrown[location], location!!))
-    }
-
-    for (path in scanner.emptyBlocks.keys) {
-      result.add(warnEmptyBlock(task, path, scanner.emptyBlocks[path]!!))
-    }
-  }
-
-  private fun warnEmptyBlock(task: CompileTask, path: TreePath, name: String): DiagnosticItem {
-    val trees = Trees.instance(task.task)
-    val thisTree = path.leaf
-    val code = EMPTY_BLOCK
-
-    val root = path.compilationUnit
-    val lines = root.lineMap
-    val positions = trees.sourcePositions
-    val start = positions.getStartPosition(root, thisTree)
-    val end = positions.getEndPosition(root, thisTree)
-    return DiagnosticItem(
-        source = "",
-        code = code.id,
-        message = "'$name' statement has empty body",
-        severity = WARNING,
-        range =
-            Range(getPosition(start, lines), getPosition(end, lines)).apply {
-              this.start.index = start.toInt()
-              this.end.index = end.toInt()
-            },
-    )
   }
 
   private fun addCompilerErrors(
@@ -162,125 +103,6 @@ object DiagnosticsProvider {
       }
       result.add(asDiagnosticItem(diagnostic, root.lineMap, file, documentVersion, documentRevision))
     }
-  }
-
-  private fun warnNotThrown(task: CompileTask, name: String?, path: TreePath): DiagnosticItem {
-    val trees = Trees.instance(task.task)
-    val pos = trees.sourcePositions
-    val root = path.compilationUnit
-    val lines = root.lineMap
-    val start = pos.getStartPosition(root, path.leaf)
-    val end = pos.getEndPosition(root, path.leaf)
-    return DiagnosticItem(
-        message = String.format("'%s' is not thrown in the body of the method", name),
-        range =
-            Range(getPosition(start, lines), getPosition(end, lines)).apply {
-              this.start.index = start.toInt()
-              this.end.index = end.toInt()
-            },
-        code = UNUSED_THROWS.id,
-        severity = DiagnosticSeverity.INFO,
-        source = "",
-    )
-  }
-
-  private fun warnUnused(task: CompileTask, unusedEl: Element): DiagnosticItem? {
-    val trees = Trees.instance(task.task)
-    val path = trees.getPath(unusedEl) ?: throw RuntimeException("$unusedEl has no path")
-    val root = path.compilationUnit
-    val leaf = path.leaf
-    val pos = trees.sourcePositions
-    var start = pos.getStartPosition(root, leaf).toInt()
-    var end = pos.getEndPosition(root, leaf).toInt()
-
-    if (leaf is VariableTree) {
-      val offset = pos.getEndPosition(root, leaf.type).toInt()
-      if (offset != -1) {
-        start = offset
-      }
-    }
-
-    val file = Paths.get(root.sourceFile.toUri())
-    val contents = FileManager.getDocumentContents(file)
-    var name = unusedEl.simpleName
-    if (name.contentEquals("<init>")) {
-      name = unusedEl.enclosingElement.simpleName
-    }
-
-    val region =
-        try {
-          contents.subSequence(start, end)
-        } catch (err: IndexOutOfBoundsException) {
-          // might happen if the file contents were changed after the file was compiled for analysis
-          return null
-        }
-
-    val matcher = Pattern.compile("\\b$name\\b").matcher(region)
-    if (matcher.find()) {
-      start += matcher.start()
-      end = start + name.length
-    }
-
-    val message = String.format("'%s' is not used", name)
-    val code: DiagnosticCode
-    val severity: DiagnosticSeverity
-    when (leaf) {
-      is VariableTree -> {
-        when (path.parentPath.leaf) {
-          is MethodTree -> {
-            code = DiagnosticCode.UNUSED_PARAM
-            severity = DiagnosticSeverity.HINT
-          }
-          is BlockTree -> {
-            code = DiagnosticCode.UNUSED_LOCAL
-            severity = DiagnosticSeverity.INFO
-          }
-          is ClassTree -> {
-            code = DiagnosticCode.UNUSED_FIELD
-            severity = DiagnosticSeverity.INFO
-          }
-          else -> {
-            code = DiagnosticCode.UNUSED_OTHER
-            severity = DiagnosticSeverity.HINT
-          }
-        }
-      }
-      is MethodTree -> {
-        code = DiagnosticCode.UNUSED_METHOD
-        severity = DiagnosticSeverity.INFO
-      }
-      is ClassTree -> {
-        code = DiagnosticCode.UNUSED_CLASS
-        severity = DiagnosticSeverity.INFO
-      }
-      else -> {
-        code = DiagnosticCode.UNUSED_OTHER
-        severity = DiagnosticSeverity.INFO
-      }
-    }
-
-    return asDiagnosticItem(severity, code.id, message, start.toLong(), end.toLong(), root)
-  }
-
-  private fun asDiagnosticItem(
-      severity: DiagnosticSeverity,
-      code: String,
-      message: String,
-      start: Long,
-      end: Long,
-      root: CompilationUnitTree,
-  ): DiagnosticItem {
-    return DiagnosticItem(
-        message = message,
-        code = code,
-        severity = severity,
-        range =
-            Range(getPosition(start, root.lineMap), getPosition(end, root.lineMap)).apply {
-              this.start.index = start.toInt()
-              this.end.index = end.toInt()
-            },
-        source = "",
-    )
   }
 
   private fun asDiagnosticItem(

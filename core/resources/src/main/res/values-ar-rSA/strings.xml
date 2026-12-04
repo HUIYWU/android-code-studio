@@ -301,16 +301,10 @@
   <string name="action_generate_setters_getters">إنشاء محدثات (setters)/مستخرجات (getters)</string>
   <string name="action_add_throws">اضافة \'اطلاق خطأ\'</string>
   <string name="action_comment_line">تعليق السطر</string>
-  <string name="action_create_missing_method">إنشاء الفويد الناقصة</string>
-  <string name="action_convert_to_block">تحويل إلى مكوّنات</string>
   <string name="action_generate_constructor">إنشاء مولد كلاس (constructor)</string>
   <string name="action_implement_abstract_methods">اضافة الفويد الاساسية</string>
-  <string name="action_remove_class">حذف الكلاس</string>
-  <string name="action_remove_method">إزالة الفويد</string>
-  <string name="action_remove_unused_throws">إزالة اطلاقات الاخطاء غير المستخدم</string>
   <string name="action_suppress_unchecked_warning">قمع تحذير \'غير محدد\'</string>
   <string name="action_uncomment_line">ازالة تعليق السطر</string>
-  <string name="action_convert_to_statement">تحويل إلى شكل</string>
   <string name="msg_select_fields">اختر الحقول</string>
   <string name="msg_no_fields_selected">لم يتم اختيار أي حقل.</string>
   <string name="msg_no_fields_found">لا توجد حقول</string>

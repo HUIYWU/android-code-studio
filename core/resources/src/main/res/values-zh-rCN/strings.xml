@@ -407,16 +407,10 @@
   <string name="title_clear_all">清空全部</string>
   <string name="msg_clear_all_editor_text">确定要清空全部文本吗？此操作无法撤销。</string>
   <string name="msg_editor_cleared">编辑器已清空</string>
-  <string name="action_create_missing_method">创建缺失方法</string>
-  <string name="action_convert_to_block">转为块</string>
   <string name="action_generate_constructor">生成构造函数</string>
   <string name="action_implement_abstract_methods">实现抽象方法</string>
-  <string name="action_remove_class">删除类</string>
-  <string name="action_remove_method">删除方法</string>
-  <string name="action_remove_unused_throws">删除未使用的 throws</string>
   <string name="action_suppress_unchecked_warning">抑制“unchecked​​”警告</string>
   <string name="action_uncomment_line">取消注释</string>
-  <string name="action_convert_to_statement">转为声明</string>
   <string name="msg_select_fields">选择字段</string>
   <string name="msg_no_fields_selected">未选择字段</string>
   <string name="msg_no_fields_found">未找到字段</string>

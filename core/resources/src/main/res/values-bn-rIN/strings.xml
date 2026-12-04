@@ -302,16 +302,10 @@
   <string name="action_generate_setters_getters">সেটার/গেটার তৈরি করুন</string>
   <string name="action_add_throws">\'throws\' যোগ করুন</string>
   <string name="action_comment_line">কমেন্ট লাইন</string>
-  <string name="action_create_missing_method">অনুপস্থিত পদ্ধতি তৈরি করুন</string>
-  <string name="action_convert_to_block">ব্লকে রূপান্তর করুন</string>
   <string name="action_generate_constructor">কন্সট্রাক্টর তৈরি করুন</string>
   <string name="action_implement_abstract_methods">abstract  পদ্ধতি(গুলি) প্রয়োগ করুন</string>
-  <string name="action_remove_class">শ্রেণী সরান</string>
-  <string name="action_remove_method">পদ্ধতি সরান</string>
-  <string name="action_remove_unused_throws">অব্যবহৃত throws গুলি সরান</string>
   <string name="action_suppress_unchecked_warning">\'unchecked\' সতর্কতা দমন করুন</string>
   <string name="action_uncomment_line">আনকমেন্ট লাইন</string>
-  <string name="action_convert_to_statement">বিবৃতিতে রূপান্তর করুন</string>
   <string name="msg_select_fields">ক্ষেত্র নির্বাচন করুন</string>
   <string name="msg_no_fields_selected">কোন ক্ষেত্র নির্বাচিত হয়নি</string>
   <string name="msg_no_fields_found">কোন ক্ষেত্র পাওয়া যায়নি</string>

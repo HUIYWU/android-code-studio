@@ -301,16 +301,10 @@
   <string name="action_generate_setters_getters">Gerar setters/getters</string>
   <string name="action_add_throws">Adicionar \'throws\'</string>
   <string name="action_comment_line">Comentar linha</string>
-  <string name="action_create_missing_method">Criar método ausente</string>
-  <string name="action_convert_to_block">Converter para bloco</string>
   <string name="action_generate_constructor">Gerar construtor</string>
   <string name="action_implement_abstract_methods">Implementar método(s) abstrato(s)</string>
-  <string name="action_remove_class">Remover classe</string>
-  <string name="action_remove_method">Remover método</string>
-  <string name="action_remove_unused_throws">Remover throws não utilizados</string>
   <string name="action_suppress_unchecked_warning">Eliminar aviso \'unchecked\'</string>
   <string name="action_uncomment_line">Descomentar linha</string>
-  <string name="action_convert_to_statement">Converter para declaração</string>
   <string name="msg_select_fields">Selecionar campos</string>
   <string name="msg_no_fields_selected">Nenhum campo selecionado</string>
   <string name="msg_no_fields_found">Nenhum campo encontrado</string>

@@ -5,7 +5,6 @@ import com.siyeh.ig.bitwise.ShiftOutOfRangeInspection
 import com.siyeh.ig.numeric.LossyConversionCompoundAssignmentInspection
 import com.siyeh.ig.redundancy.UnusedLabelInspection
 import com.tom.rv2ide.common.logging.IdeLogConfig
-import com.tom.rv2ide.language.services.java.models.DiagnosticCode
 import com.tom.rv2ide.language.services.kotlin.logging.KlsLogs
 import com.tom.rv2ide.lsp.models.DiagnosticItem
 import com.tom.rv2ide.lsp.models.DiagnosticSeverity
@@ -62,10 +61,6 @@ import org.jetbrains.kotlin.com.intellij.codeInspection.reflectiveAccess.JavaRef
 import org.jetbrains.kotlin.com.intellij.codeInspection.sillyAssignment.SillyAssignmentInspection
 import org.jetbrains.kotlin.com.intellij.codeInspection.unusedReturnValue.UnusedReturnValue
 import org.jetbrains.kotlin.com.intellij.profile.codeInspection.InspectionProjectProfileManager
-import org.jetbrains.kotlin.com.intellij.psi.PsiNameIdentifierOwner
-import org.jetbrains.kotlin.com.intellij.psi.PsiPatternVariable
-import org.jetbrains.kotlin.com.intellij.psi.PsiResourceVariable
-import org.jetbrains.kotlin.com.intellij.psi.PsiTypeParameter
 
 import org.jetbrains.kotlin.com.intellij.java.codeserver.highlighting.JavaErrorCollector
 import org.jetbrains.kotlin.com.intellij.java.codeserver.highlighting.errors.JavaCompilationError
@@ -80,7 +75,6 @@ import org.jetbrains.kotlin.com.intellij.psi.PsiElementVisitor
 import org.jetbrains.kotlin.com.intellij.psi.PsiEnumConstant
 import org.jetbrains.kotlin.com.intellij.psi.PsiField
 import org.jetbrains.kotlin.com.intellij.psi.PsiErrorElement
-import org.jetbrains.kotlin.com.intellij.psi.PsiIdentifier
 import org.jetbrains.kotlin.com.intellij.psi.PsiImplicitClass
 import org.jetbrains.kotlin.com.intellij.psi.PsiJavaFile
 import org.jetbrains.kotlin.com.intellij.psi.PsiLocalVariable
@@ -90,7 +84,6 @@ import org.jetbrains.kotlin.com.intellij.psi.PsiResourceListElement
 import org.jetbrains.kotlin.com.intellij.psi.PsiMethod
 import org.jetbrains.kotlin.com.intellij.psi.PsiClassType
 import org.jetbrains.kotlin.com.intellij.psi.PsiLambdaExpression
-import org.jetbrains.kotlin.com.intellij.psi.PsiMethodCallExpression
 import org.jetbrains.kotlin.com.intellij.psi.PsiMethodReferenceExpression
 import org.jetbrains.kotlin.com.intellij.psi.PsiNewExpression
 import org.jetbrains.kotlin.com.intellij.psi.PsiTypeElement
@@ -229,20 +222,6 @@ internal object JavaPsiDiagnosticsCollector {
             result += toSyntaxDiagnostic(element, rawRange, lineIndex)
           }
           collector.processElement(element)
-          if (element is PsiMethodCallExpression) {
-            unresolvedMethodTarget(element, path, documentVersion, documentRevision)?.let { target ->
-              result += DiagnosticItem(
-                  message = "Cannot resolve method '${target.methodName}'",
-                  code = JavaUnresolvedMethodDiagnostic.CODE,
-                  range = Range(
-                      lineIndex.indexToPosition(target.highlightStart),
-                      lineIndex.indexToPosition(target.highlightEnd),
-                  ),
-                  source = JavaUnresolvedMethodDiagnostic.SOURCE,
-                  severity = DiagnosticSeverity.ERROR,
-              ).also { it.extra = target }
-            }
-          }
         }
       } finally {
         if (trace) codeserverNs = System.nanoTime() - codeserverStartedAt
@@ -416,30 +395,6 @@ internal object JavaPsiDiagnosticsCollector {
     }
   }
 
-  private fun unresolvedMethodTarget(
-      call: PsiMethodCallExpression,
-      file: Path,
-      documentVersion: Int,
-      documentRevision: Long,
-  ): JavaUnresolvedMethodDiagnostic? {
-    val reference = call.methodExpression
-    if (reference.qualifierExpression != null) return null
-    val nameElement = reference.referenceNameElement as? PsiIdentifier ?: return null
-    if (reference.resolve() != null) return null
-    val callRange = call.textRange ?: return null
-    val owner = PsiTreeUtil.getParentOfType(call, PsiClass::class.java, false) ?: return null
-    val ownerRange = owner.textRange ?: return null
-    if (callRange.startOffset < ownerRange.startOffset || callRange.endOffset > ownerRange.endOffset) return null
-    val methodName = reference.referenceName ?: return null
-    if (methodName.isEmpty()) return null
-    val nameRange = nameElement.textRange
-    return JavaUnresolvedMethodDiagnostic(
-        file.normalize(), documentVersion, documentRevision,
-        nameRange.startOffset, nameRange.endOffset, callRange.startOffset, callRange.endOffset,
-        ownerRange.startOffset, ownerRange.endOffset, methodName,
-    )
-  }
-
   internal fun unresolvedTypeTarget(
       error: JavaCompilationError<*, *>,
       file: Path,
@@ -538,71 +493,6 @@ internal object JavaPsiDiagnosticsCollector {
     return find(element)
   }
 
-  private fun unusedSymbolTarget(
-      anchor: PsiElement,
-      highlightRange: TextRange,
-      file: Path,
-      documentVersion: Int,
-      documentRevision: Long,
-  ): JavaUnusedSymbolDiagnostic? {
-    val declaration = anchor as? PsiNameIdentifierOwner ?: anchor.parent as? PsiNameIdentifierOwner ?: return null
-    val nameIdentifier = declaration.nameIdentifier ?: return null
-    if (nameIdentifier.textRange != highlightRange) return null
-    val kind = when (declaration) {
-      is PsiPatternVariable -> JavaUnusedSymbolDiagnostic.DeclarationKind.PATTERN_VARIABLE
-      is PsiResourceVariable -> JavaUnusedSymbolDiagnostic.DeclarationKind.RESOURCE_VARIABLE
-      is PsiLocalVariable -> JavaUnusedSymbolDiagnostic.DeclarationKind.LOCAL_VARIABLE
-      is PsiParameter -> JavaUnusedSymbolDiagnostic.DeclarationKind.PARAMETER
-      is PsiEnumConstant -> JavaUnusedSymbolDiagnostic.DeclarationKind.ENUM_CONSTANT
-      is PsiField -> JavaUnusedSymbolDiagnostic.DeclarationKind.FIELD
-      is PsiMethod -> if (declaration.isConstructor) JavaUnusedSymbolDiagnostic.DeclarationKind.CONSTRUCTOR
-          else JavaUnusedSymbolDiagnostic.DeclarationKind.METHOD
-      is PsiTypeParameter -> JavaUnusedSymbolDiagnostic.DeclarationKind.TYPE_PARAMETER
-      is PsiClass -> JavaUnusedSymbolDiagnostic.DeclarationKind.CLASS
-      else -> return null
-    }
-    val declarationRange = declaration.textRange ?: return null
-    return JavaUnusedSymbolDiagnostic(
-        file.normalize(), documentVersion, documentRevision,
-        highlightRange.startOffset, highlightRange.endOffset,
-        declarationRange.startOffset, declarationRange.endOffset,
-        nameIdentifier.text, kind,
-    )
-  }
-
-  private fun unusedThrowsTarget(
-      anchor: PsiElement,
-      highlightRange: TextRange,
-      file: Path,
-      documentVersion: Int,
-      documentRevision: Long,
-  ): JavaUnusedThrowsDiagnostic? {
-    val reference = anchor as? PsiJavaCodeReferenceElement
-        ?: PsiTreeUtil.getParentOfType(anchor, PsiJavaCodeReferenceElement::class.java, false)
-        ?: return null
-    val referenceRange = reference.textRange
-    val throwsList = PsiTreeUtil.getParentOfType(reference, PsiReferenceList::class.java, false)
-        ?: return null
-    if (throwsList.role != PsiReferenceList.Role.THROWS_LIST ||
-        referenceRange.startOffset < highlightRange.startOffset ||
-        referenceRange.endOffset > highlightRange.endOffset) return null
-    val method = PsiTreeUtil.getParentOfType(reference, PsiMethod::class.java, false) ?: return null
-    val owner = method.containingClass ?: return null
-    val exception = reference.resolve() as? PsiClass ?: return null
-    val exceptionQualifiedName = exception.qualifiedName ?: return null
-    val methodRange = method.textRange
-    val ownerRange = owner.textRange
-    return JavaUnusedThrowsDiagnostic(
-        file.normalize(), documentVersion, documentRevision,
-        highlightRange.startOffset, highlightRange.endOffset,
-        methodRange.startOffset, methodRange.endOffset,
-        ownerRange.startOffset, ownerRange.endOffset, owner.qualifiedName,
-        method.name, method.isConstructor,
-        method.parameterList.parameters.map { TypeConversionUtil.erasure(it.type).canonicalText },
-        exceptionQualifiedName, referenceRange.startOffset, referenceRange.endOffset, reference.text,
-    )
-  }
-
   private fun addInspectionDiagnostic(
       descriptor: ProblemDescriptor,
       tool: InspectionProfileEntry,
@@ -620,20 +510,12 @@ internal object JavaPsiDiagnosticsCollector {
     val range = descriptor.absoluteRange()
     val item = DiagnosticItem(
         message = ProblemDescriptorUtil.renderDescriptionMessage(descriptor, anchor),
-        code = when (tool.shortName) {
-          JavaUnusedThrowsDiagnostic.INSPECTION_SHORT_NAME -> DiagnosticCode.UNUSED_THROWS.id
-          JavaUnusedSymbolDiagnostic.INSPECTION_SHORT_NAME -> JavaUnusedSymbolDiagnostic.CODE
-          else -> tool.shortName
-        },
+        code = tool.shortName,
         range = Range(lineIndex.indexToPosition(range.startOffset), lineIndex.indexToPosition(range.endOffset)),
         source = "java-inspection",
         severity = severity,
     )
-    if (tool.shortName == JavaUnusedSymbolDiagnostic.INSPECTION_SHORT_NAME) {
-      unusedSymbolTarget(anchor, range, path, documentVersion, documentRevision)?.let { item.extra = it }
-    } else if (tool.shortName == JavaUnusedThrowsDiagnostic.INSPECTION_SHORT_NAME) {
-      unusedThrowsTarget(anchor, range, path, documentVersion, documentRevision)?.let { item.extra = it }
-    } else if (tool.shortName == JavaUncheckedWarningDiagnostic.INSPECTION_SHORT_NAME &&
+    if (tool.shortName == JavaUncheckedWarningDiagnostic.INSPECTION_SHORT_NAME &&
         severity == DiagnosticSeverity.WARNING) {
       uncheckedWarningTarget(anchor, range, path, documentVersion, documentRevision)?.let { item.extra = it }
     }

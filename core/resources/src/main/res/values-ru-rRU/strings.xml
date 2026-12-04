@@ -302,16 +302,10 @@
   <string name="action_generate_setters_getters">Генерировать сеттеры/геттеры</string>
   <string name="action_add_throws">Добавить \'throws\'</string>
   <string name="action_comment_line">Закомментировать строку</string>
-  <string name="action_create_missing_method">Создать отсутствующий метод</string>
-  <string name="action_convert_to_block">Преобразовать в блок</string>
   <string name="action_generate_constructor">Создать конструктор</string>
   <string name="action_implement_abstract_methods">Реализовать абстрактный метод(ы)</string>
-  <string name="action_remove_class">Удалить класс</string>
-  <string name="action_remove_method">Удалить метод</string>
-  <string name="action_remove_unused_throws">Удалить неиспользуемые throws</string>
   <string name="action_suppress_unchecked_warning">Подавить \'непроверенное\' предупреждение</string>
   <string name="action_uncomment_line">Раскомментировать строку</string>
-  <string name="action_convert_to_statement">Преобразовать в оператор</string>
   <string name="msg_select_fields">Выберите поля</string>
   <string name="msg_no_fields_selected">Поля не выбраны</string>
   <string name="msg_no_fields_found">Поля не найдены</string>

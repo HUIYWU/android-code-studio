@@ -1,7 +1,6 @@
 package com.tom.rv2ide.language.services.java.psi
 
 import com.tom.rv2ide.app.BaseApplication
-import com.tom.rv2ide.language.services.java.diagnostics.JavaUnresolvedMethodDiagnostic
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.KotlinAnalysisTestSupport.analysisApiJar
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.KotlinAnalysisTestSupport.fixturePath
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.KotlinAnalysisTestSupport.prepareAnalysisPaths
@@ -112,7 +111,14 @@ class JavaPsiConstructorCallDiagnosticsCapabilityTest {
             assertEquals("java-codeserver", invalid.source)
             assertEquals(DiagnosticSeverity.ERROR, invalid.severity)
             assertEquals(LineIndex.from(edited).indexToPosition(edited.lastIndexOf("super();")).line, invalid.range.start.line)
-            assertEquals(listOf("missing"), updated.mapNotNull(JavaUnresolvedMethodDiagnostic::from).map { it.methodName })
+            val unresolved = updated.single { it.code == "call.unresolved.name" }
+            val missingStart = edited.indexOf("missing();")
+            val index = LineIndex.from(edited)
+            assertEquals("java-codeserver", unresolved.source)
+            assertEquals(DiagnosticSeverity.ERROR, unresolved.severity)
+            assertEquals(index.indexToPosition(missingStart), unresolved.range.start)
+            assertEquals(index.indexToPosition(missingStart + "missing".length), unresolved.range.end)
+            assertEquals(Any::class.java, unresolved.extra.javaClass)
             assertCandidate(2, 3302L, edited, implicit = false)
             assertNull(resolver.diagnostics(path, ICancelChecker.NOOP, 1, 3301L))
             assertEquals(disk, Files.readAllBytes(path).decodeToString())
