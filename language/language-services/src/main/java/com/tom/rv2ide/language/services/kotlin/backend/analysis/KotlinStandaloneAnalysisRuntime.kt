@@ -3,7 +3,7 @@ package com.tom.rv2ide.language.services.kotlin.backend.analysis
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.environment.LiveAnalysisEnvironment
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.analysisBestEffort
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.live.ownerModulePathOf
-import com.tom.rv2ide.language.services.kotlin.backend.analysis.registrar.LiveJavaNullArgumentIndex
+import com.tom.rv2ide.language.services.kotlin.backend.analysis.services.onJavaDocumentEdt
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.semantic.KotlinSemanticTargetResolution
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.semantic.ReferenceScanObserver
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.semantic.buildReferencePlan
@@ -63,6 +63,8 @@ import org.jetbrains.kotlin.psi.KtNonPublicApi
 import org.jetbrains.kotlin.analysis.low.level.api.fir.LLFirInternals
 import org.jetbrains.kotlin.types.Variance
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
 import java.util.concurrent.atomic.AtomicBoolean
 
 @OptIn(KaContextParameterApi::class, KaExperimentalApi::class, KaImplementationDetail::class, KaNonPublicApi::class, KtNonPublicApi::class, LLFirInternals::class)
@@ -76,6 +78,7 @@ internal class KotlinStandaloneAnalysisRuntime(
   private var environment: LiveAnalysisEnvironment? = null
   private var lease: SharedAnalysisWorkspaceOwner.Lease? = null
   private var scheduleIndexing: ((Path, () -> Unit) -> Unit)? = null
+  private var scheduleCompletion: ((() -> Unit) -> Unit)? = null
 
   internal var startFailure: Throwable? = null
     private set
@@ -86,6 +89,10 @@ internal class KotlinStandaloneAnalysisRuntime(
   override fun configureIndexingScheduler(schedule: (Path, () -> Unit) -> Unit) {
     scheduleIndexing = schedule
     environment?.configureRefreshScheduler(schedule)
+  }
+
+  override fun configureCompletionScheduler(schedule: (() -> Unit) -> Unit) {
+    scheduleCompletion = schedule
   }
 
   override fun start(): Boolean {
@@ -111,41 +118,89 @@ internal class KotlinStandaloneAnalysisRuntime(
     return true
   }
 
+  override fun onJavaDocumentEvent(
+      event: JavaDocumentEvent,
+      cancelChecker: ICancelChecker,
+  ): CompletionStage<Unit> {
+    cancelChecker.abortIfCancelled()
+    val env = checkNotNull(environment) { "Kotlin Analysis runtime has not started" }
+    val schedule = checkNotNull(scheduleCompletion) { "Java document completion scheduler is not configured" }
+    val completed = CompletableFuture<Unit>()
+    val mutationStarted = AtomicBoolean(false)
+    fun fail(failure: Throwable) {
+      try {
+        if (mutationStarted.get()) SharedAnalysisWorkspaceOwner.invalidate(env, failure)
+      } catch (isolationFailure: Throwable) {
+        if (isolationFailure !== failure) failure.addSuppressed(isolationFailure)
+      } finally {
+        completed.completeExceptionally(failure)
+      }
+    }
+    val snapshot = event.snapshot
+    val closing = event.kind == JavaDocumentEvent.Kind.CLOSE || snapshot == null
+    val sourceUpdate = if (closing) {
+      env.javaSourceIndex.prepareClose(event.path)
+    } else {
+      env.javaSourceIndex.prepareDocument(checkNotNull(snapshot))
+    }
+    val committed = onJavaDocumentEdt {
+      cancelChecker.abortIfCancelled()
+      check(!closed.get()) { "Kotlin Analysis runtime is closed" }
+      mutationStarted.set(true)
+      if (closing) {
+        CompletableFuture.completedFuture(env.javaFiles.onJavaClose(event.path, sourceUpdate))
+      } else {
+        env.javaFiles.onJavaChange(
+            event.path, checkNotNull(snapshot), sourceUpdate, saved = event.kind == JavaDocumentEvent.Kind.SAVE,
+        )
+      }
+    }.thenCompose { it }
+    committed.whenComplete { publication, error ->
+      if (error != null) {
+        fail(error)
+        return@whenComplete
+      }
+      try {
+        schedule {
+          try {
+            cancelChecker.abortIfCancelled()
+            check(!closed.get()) { "Kotlin Analysis runtime is closed" }
+            checkNotNull(publication).publish()
+            completed.complete(Unit)
+          } catch (failure: Throwable) {
+            fail(failure)
+          }
+        }
+      } catch (failure: Throwable) {
+        fail(failure)
+      }
+    }
+    return completed
+  }
+
   override fun onFileOpened(path: Path) {
     val env = environment ?: return
-    if (path.toString().endsWith(".java")) {
-      env.javaFiles.refresh(path)
-      env.javaSourceIndex.refreshFile(path)
-    } else {
-      env.liveIndex.refreshCurrentKtFile(path)
-    }
+    require(!path.toString().endsWith(".java")) { "Java documents require onJavaDocumentEvent" }
+    env.liveIndex.refreshCurrentKtFile(path)
   }
 
   override fun onFileContentChanged(path: Path, edit: OneHopDocumentEdit?) {
     val env = environment ?: return
-    if (path.toString().endsWith(".java")) {
-      env.javaFiles.refresh(path)
-      env.javaSourceIndex.refreshFile(path)
-    } else {
-      env.liveIndex.applyDocumentEdit(path, edit)
-    }
+    require(!path.toString().endsWith(".java")) { "Java documents require onJavaDocumentEvent" }
+    env.liveIndex.applyDocumentEdit(path, edit)
   }
 
   override fun onFileClosed(path: Path) {
     val env = environment ?: return
-    if (path.toString().endsWith(".java")) {
-      env.javaFiles.refresh(path)
-      env.javaSourceIndex.refreshFile(path)
-    } else {
-      env.liveIndex.closeCurrent(path)
-    }
+    require(!path.toString().endsWith(".java")) { "Java documents require onJavaDocumentEvent" }
+    env.liveIndex.closeCurrent(path)
   }
 
   override fun onFileCreated(path: Path) {
     val env = environment ?: return
     env.invalidateProjectFiles(path)
     if (path.toString().endsWith(".java")) {
-      env.javaFiles.refresh(path)
+      env.javaFiles.refresh(path)?.let(env.javaSourceIndex::publishDocument)
       // findFileByNioPath does not refresh the VFS, so a file created after the runtime started
       // must be inserted here or the PSI-based Java reference scan cannot read it.
       VirtualFileManager.getInstance().refreshAndFindFileByNioPath(path)
@@ -156,11 +211,7 @@ internal class KotlinStandaloneAnalysisRuntime(
   }
 
   override fun onFileSaved(path: Path) {
-    val env = environment ?: return
-    if (path.toString().endsWith(".java")) {
-      env.project.getService(LiveJavaNullArgumentIndex::class.java).sourceChanged(path)
-      env.javaSourceIndex.refreshFile(path)
-    }
+    require(!path.toString().endsWith(".java")) { "Java documents require onJavaDocumentEvent" }
   }
 
   override fun onFileRemoved(path: Path) {
@@ -169,7 +220,7 @@ internal class KotlinStandaloneAnalysisRuntime(
     env.javaFiles.removeUnder(path)
     // The removed path can be a directory holding Java sources, so the path set is invalidated
     // unconditionally. A Kotlin-only removal only costs one rebuild of the Java source tables.
-    env.javaSourceIndex.invalidate()
+    env.javaSourceIndex.removeUnder(path)
     env.liveIndex.removeFromSourceIndexUnder(path)
   }
 
@@ -177,13 +228,15 @@ internal class KotlinStandaloneAnalysisRuntime(
     val env = environment ?: return
     env.invalidateProjectFiles(fromPath, toPath)
     env.javaFiles.removeUnder(fromPath)
-    env.javaSourceIndex.invalidate()
+    env.javaSourceIndex.removeUnder(fromPath)
     // The destination is a new VFS entry for the same reason as in onFileCreated.
     VirtualFileManager.getInstance().refreshAndFindFileByNioPath(toPath)
     env.liveIndex.moveSourceIndex(fromPath, toPath)
     com.tom.rv2ide.projects.FileManager.getActiveDocumentFiles()
-        .filter { it == toPath || it.startsWith(toPath) }
-        .forEach(env.javaFiles::refresh)
+        .filter { (it == toPath || it.startsWith(toPath)) && it.toString().endsWith(".java") }
+        .forEach { path ->
+          env.javaFiles.refresh(path)?.let(env.javaSourceIndex::publishDocument)
+        }
   }
 
   override fun analyze(
@@ -496,8 +549,11 @@ private fun extractCompletionPrefix(text: String, offset: Int): String {
     if (!closed.compareAndSet(false, true)) {
       return
     }
-    lease?.close()
+    val current = lease
     lease = null
     environment = null
+    scheduleIndexing = null
+    scheduleCompletion = null
+    current?.close()
   }
 }

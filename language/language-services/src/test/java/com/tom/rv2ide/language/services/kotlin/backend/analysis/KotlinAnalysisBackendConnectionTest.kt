@@ -17,7 +17,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
@@ -558,9 +561,351 @@ class KotlinAnalysisBackendConnectionTest {
     }
   }
 
+  @Test
+  fun javaNotificationsReturnWhileWorkerIsBusyAndCaptureSnapshotAtEnqueue() {
+    val file = Files.createTempFile("java-notification-snapshot", ".java")
+    val runtime = FakeRuntime(true)
+    val events = controlledJavaEvents(runtime)
+    val connection = KotlinAnalysisBackendConnection(
+        KotlinAnalysisRuntimeFactory { _, _ -> runtime }, activeDocuments = { emptyList() },
+    )
+    val entered = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    val stages = mutableListOf<CompletableFuture<Unit>>()
+    try {
+      FileManager.onDocumentOpen(DocumentOpenEvent(file, "class First {}", 1))
+      val snapshot = checkNotNull(FileManager.getActiveDocumentSnapshot(file))
+      assertTrue(connection.startBackend(KotlinProjectClasspathProvider()))
+      runtime.triggerIndexing(Paths.get("/unrelated.kt")) {
+        entered.countDown()
+        check(release.await(2, TimeUnit.SECONDS))
+      }
+      assertTrue(entered.await(2, TimeUnit.SECONDS))
+
+      connection.sendNotificationOrThrow("textDocument/didOpen", documentParams(file))
+      FileManager.onDocumentClose(DocumentCloseEvent(file))
+      connection.sendNotification("textDocument/didClose", documentParams(file))
+      assertTrue(events.isEmpty())
+      release.countDown()
+
+      val opened = takeJavaEvent(events).also { stages += it.stage }
+      assertEquals(JavaDocumentEvent.Kind.OPEN, opened.event.kind)
+      assertEquals(snapshot, opened.event.snapshot)
+      assertWorkerAvailable(connection)
+      assertTrue(events.isEmpty())
+      opened.stage.complete(Unit)
+      val closed = takeJavaEvent(events).also { stages += it.stage }
+      assertEquals(JavaDocumentEvent.Kind.CLOSE, closed.event.kind)
+      assertNull(closed.event.snapshot)
+      closed.stage.complete(Unit)
+      assertWorkerAvailable(connection)
+    } finally {
+      release.countDown()
+      connection.close()
+      stages.forEach { it.complete(Unit) }
+      events.forEach { it.stage.complete(Unit) }
+      FileManager.onDocumentClose(DocumentCloseEvent(file))
+      Files.deleteIfExists(file)
+    }
+  }
+
+  @Test
+  fun javaDocumentStagesSerializeAllNotificationEntrypointsAndAllowOtherPaths() {
+    val runtime = FakeRuntime(true)
+    val events = controlledJavaEvents(runtime)
+    val connection = KotlinAnalysisBackendConnection(
+        KotlinAnalysisRuntimeFactory { _, _ -> runtime }, activeDocuments = { emptyList() },
+    )
+    val path = Paths.get("/project/Main.java")
+    val other = Paths.get("/project/Other.java")
+    val stages = mutableListOf<CompletableFuture<Unit>>()
+    try {
+      assertTrue(connection.startBackend(KotlinProjectClasspathProvider()))
+      connection.sendNotificationOrThrow("textDocument/didOpen", documentParams(path))
+      val first = takeJavaEvent(events).also { stages += it.stage }
+      connection.sendNotification("textDocument/didChange", documentParams(path))
+      connection.sendNotificationAsync("textDocument/didSave", documentParams(path))
+      connection.sendNotificationAsync("textDocument/didClose", documentParams(path))
+      connection.sendNotificationOrThrow("textDocument/didOpen", documentParams(other))
+      val independent = takeJavaEvent(events).also { stages += it.stage }
+      assertEquals(other, independent.event.path)
+      assertWorkerAvailable(connection)
+      assertTrue(events.isEmpty())
+      independent.stage.complete(Unit)
+      first.stage.complete(Unit)
+      listOf(JavaDocumentEvent.Kind.CHANGE, JavaDocumentEvent.Kind.SAVE, JavaDocumentEvent.Kind.CLOSE).forEach { kind ->
+        val next = takeJavaEvent(events).also { stages += it.stage }
+        assertEquals(path, next.event.path)
+        assertEquals(kind, next.event.kind)
+        assertWorkerAvailable(connection)
+        assertTrue(events.isEmpty())
+        next.stage.complete(Unit)
+      }
+      assertWorkerAvailable(connection)
+    } finally {
+      connection.close()
+      stages.forEach { it.complete(Unit) }
+    }
+  }
+
+  @Test
+  fun semanticRequestWaitsForJavaStageAndWorkerFinalization() = runBlocking {
+    val runtime = FakeRuntime(true)
+    val events = controlledJavaEvents(runtime)
+    val connection = KotlinAnalysisBackendConnection(
+        KotlinAnalysisRuntimeFactory { _, _ -> runtime }, activeDocuments = { emptyList() },
+    )
+    val file = Paths.get("/project/Main.kt")
+    val snapshot = ActiveDocumentSnapshot(file, 1, Instant.EPOCH, "snapshot", 1L)
+    var stage: CompletableFuture<Unit>? = null
+    try {
+      assertTrue(connection.startBackend(KotlinProjectClasspathProvider()))
+      connection.markInitialized()
+      connection.sendNotificationOrThrow("textDocument/didOpen", documentParams(Paths.get("/project/Java.java")))
+      val event = takeJavaEvent(events)
+      stage = event.stage
+      val validator = KotlinSemanticRequestValidator(connection, snapshotProvider = { snapshot })
+      val request = validator.capture(file, Position(0, 0), 1, 1L, ICancelChecker.Default())!!
+      val query = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+        connection.hover(request, validator::isCurrent)
+      }
+      assertWorkerAvailable(connection)
+      assertFalse(query.isCompleted)
+      assertEquals(0, runtime.hoverCalls)
+      event.stage.complete(Unit)
+      assertEquals("snapshot", withTimeout(2_000) { query.await() }?.value)
+      assertEquals(1, runtime.hoverCalls)
+    } finally {
+      connection.close()
+      stage?.complete(Unit)
+    }
+  }
+
+  @Test
+  fun refreshRetiresJavaRuntimeAfterStageAndDropsQueuedOldGeneration() {
+    val old = FakeRuntime(true)
+    val replacement = FakeRuntime(true)
+    val events = controlledJavaEvents(old)
+    val runtimes = java.util.ArrayDeque(listOf(old, replacement))
+    val connection = KotlinAnalysisBackendConnection(
+        KotlinAnalysisRuntimeFactory { _, _ -> runtimes.removeFirst() }, activeDocuments = { emptyList() },
+    )
+    val path = Paths.get("/project/Main.java")
+    var stage: CompletableFuture<Unit>? = null
+    try {
+      val provider = KotlinProjectClasspathProvider()
+      assertTrue(connection.startBackend(provider))
+      connection.markInitialized()
+      connection.sendNotificationOrThrow("textDocument/didOpen", documentParams(path))
+      val started = takeJavaEvent(events)
+      stage = started.stage
+      connection.sendNotificationAsync("textDocument/didChange", documentParams(path))
+      assertTrue(connection.refreshEnvironment(provider))
+      assertEquals(2L, connection.generation)
+      assertTrue(started.cancelChecker.isCancelled())
+      assertFalse(old.closed)
+      started.stage.completeExceptionally(IllegalStateException("old runtime failed after replacement"))
+      assertTrue(old.closedSignal.await(2, TimeUnit.SECONDS))
+      connection.sendNotificationOrThrow("textDocument/didOpen", documentParams(path))
+      assertEquals("open:$path", replacement.fileEvents.poll(2, TimeUnit.SECONDS))
+      assertTrue(events.isEmpty())
+      assertTrue(connection.isReady)
+      assertTrue(connection.isInitialized)
+      assertFalse(replacement.closed)
+    } finally {
+      connection.close()
+      stage?.complete(Unit)
+    }
+  }
+
+  @Test
+  fun closeReturnsAndKeepsRuntimeAliveUntilJavaStageStops() {
+    val runtime = FakeRuntime(true)
+    val events = controlledJavaEvents(runtime)
+    val connection = KotlinAnalysisBackendConnection(
+        KotlinAnalysisRuntimeFactory { _, _ -> runtime }, activeDocuments = { emptyList() },
+    )
+    val path = Paths.get("/project/Main.java")
+    var stage: CompletableFuture<Unit>? = null
+    try {
+      assertTrue(connection.startBackend(KotlinProjectClasspathProvider()))
+      connection.sendNotificationOrThrow("textDocument/didOpen", documentParams(path))
+      val started = takeJavaEvent(events)
+      stage = started.stage
+      connection.sendNotificationAsync("textDocument/didClose", documentParams(path))
+      connection.close()
+      connection.close()
+      assertEquals(KotlinBackendState.CLOSED, connection.state)
+      assertTrue(started.cancelChecker.isCancelled())
+      assertFalse(runtime.closed)
+      started.stage.complete(Unit)
+      assertTrue(runtime.closedSignal.await(2, TimeUnit.SECONDS))
+      assertEquals(1, runtime.closeCalls)
+      assertTrue(events.isEmpty())
+    } finally {
+      connection.close()
+      stage?.complete(Unit)
+    }
+  }
+
+  @Test
+  fun javaStageFailureIsolatesBackendAndCanRecoverWithFreshRuntime() {
+    val broken = FakeRuntime(true)
+    val replacement = FakeRuntime(true)
+    val events = controlledJavaEvents(broken)
+    val runtimes = java.util.ArrayDeque(listOf(broken, replacement))
+    val connection = KotlinAnalysisBackendConnection(
+        KotlinAnalysisRuntimeFactory { _, _ -> runtimes.removeFirst() }, activeDocuments = { emptyList() },
+    )
+    val path = Paths.get("/project/Main.java")
+    try {
+      val provider = KotlinProjectClasspathProvider()
+      assertTrue(connection.startBackend(provider))
+      connection.markInitialized()
+      connection.sendNotificationOrThrow("textDocument/didOpen", documentParams(path))
+      val failed = takeJavaEvent(events)
+      connection.sendNotificationAsync("textDocument/didChange", documentParams(path))
+      failed.stage.completeExceptionally(IllegalStateException("finish failed"))
+      assertTrue(broken.closedSignal.await(2, TimeUnit.SECONDS))
+      assertEquals(KotlinBackendState.FAILED, connection.state)
+      assertFalse(connection.isInitialized)
+      assertTrue(events.isEmpty())
+      try {
+        connection.sendNotificationOrThrow("textDocument/didOpen", documentParams(path))
+        org.junit.Assert.fail("failed backend accepted notification")
+      } catch (_: IllegalStateException) {
+      }
+      assertTrue(connection.refreshEnvironment(provider))
+      assertTrue(connection.isReady)
+      assertFalse(connection.isInitialized)
+    } finally {
+      connection.close()
+    }
+  }
+
+  @Test
+  fun fileRemovalAndMoveReturnAndWaitForJavaStagesUnderDirectory() {
+    val runtime = FakeRuntime(true)
+    val events = controlledJavaEvents(runtime)
+    val connection = KotlinAnalysisBackendConnection(
+        KotlinAnalysisRuntimeFactory { _, _ -> runtime }, activeDocuments = { emptyList() },
+    )
+    val path = Paths.get("/project/source/Main.java")
+    var stage: CompletableFuture<Unit>? = null
+    try {
+      assertTrue(connection.startBackend(KotlinProjectClasspathProvider()))
+      connection.sendNotificationOrThrow("textDocument/didOpen", documentParams(path))
+      val started = takeJavaEvent(events)
+      stage = started.stage
+      assertFalse(connection.notifyFileChanges(listOf(
+          com.tom.rv2ide.language.services.kotlin.backend.KotlinBackendFileChange(
+              path, com.tom.rv2ide.language.services.kotlin.backend.KotlinBackendFileChange.Kind.MODIFIED,
+          ),
+      )))
+      connection.notifyFileRemoved(Paths.get("/project/source"))
+      connection.notifyFileMoved(Paths.get("/project/source"), Paths.get("/project/target"))
+      assertWorkerAvailable(connection)
+      assertTrue(runtime.fileEvents.isEmpty())
+      started.stage.complete(Unit)
+      assertEquals("remove:/project/source", runtime.fileEvents.poll(2, TimeUnit.SECONDS))
+      assertEquals("move:/project/source:/project/target", runtime.fileEvents.poll(2, TimeUnit.SECONDS))
+    } finally {
+      connection.close()
+      stage?.complete(Unit)
+    }
+  }
+
+  @Test
+  fun failedEnvironmentRefreshKeepsAcceptedJavaNotifications() {
+    val old = FakeRuntime(true)
+    val failed = FakeRuntime(false)
+    val events = controlledJavaEvents(old)
+    val runtimes = java.util.ArrayDeque(listOf(old, failed))
+    val connection = KotlinAnalysisBackendConnection(
+        KotlinAnalysisRuntimeFactory { _, _ -> runtimes.removeFirst() }, activeDocuments = { emptyList() },
+    )
+    val path = Paths.get("/project/Main.java")
+    val stages = mutableListOf<CompletableFuture<Unit>>()
+    try {
+      val provider = KotlinProjectClasspathProvider()
+      assertTrue(connection.startBackend(provider))
+      connection.sendNotificationOrThrow("textDocument/didOpen", documentParams(path))
+      val opened = takeJavaEvent(events).also { stages += it.stage }
+      connection.sendNotificationAsync("textDocument/didChange", documentParams(path))
+      assertFalse(connection.refreshEnvironment(provider))
+      assertEquals(1L, connection.generation)
+      assertTrue(connection.isReady)
+      assertFalse(opened.cancelChecker.isCancelled())
+      assertFalse(old.closed)
+      assertTrue(failed.closed)
+      opened.stage.complete(Unit)
+      val changed = takeJavaEvent(events).also { stages += it.stage }
+      assertEquals(JavaDocumentEvent.Kind.CHANGE, changed.event.kind)
+      changed.stage.complete(Unit)
+    } finally {
+      connection.close()
+      stages.forEach { it.complete(Unit) }
+      events.forEach { it.stage.complete(Unit) }
+    }
+  }
+
+  @Test
+  fun notificationAdmissionRejectsUnreadyBackendAndKotlinStillUsesWorkerDispatch() {
+    val runtime = FakeRuntime(true)
+    val connection = KotlinAnalysisBackendConnection(
+        KotlinAnalysisRuntimeFactory { _, _ -> runtime }, activeDocuments = { emptyList() },
+    )
+    val java = Paths.get("/project/Main.java")
+    val kotlin = Paths.get("/project/Main.kt")
+    try {
+      try {
+        connection.sendNotificationOrThrow("textDocument/didOpen", documentParams(java))
+        org.junit.Assert.fail("unready backend accepted notification")
+      } catch (_: IllegalStateException) {
+      }
+      assertTrue(connection.startBackend(KotlinProjectClasspathProvider()))
+      connection.sendNotificationOrThrow("textDocument/didOpen", documentParams(kotlin))
+      assertEquals("open:$kotlin", runtime.fileEvents.poll(2, TimeUnit.SECONDS))
+      connection.sendNotification("textDocument/didChange", documentParams(kotlin))
+      assertEquals("change:$kotlin", runtime.fileEvents.poll(2, TimeUnit.SECONDS))
+    } finally {
+      connection.close()
+    }
+  }
+
+  private fun documentParams(path: Path) = com.google.gson.JsonObject().apply {
+    add("textDocument", com.google.gson.JsonObject().apply { addProperty("uri", path.toUri().toString()) })
+  }
+
+  private fun controlledJavaEvents(runtime: FakeRuntime): LinkedBlockingQueue<PendingJavaEvent> {
+    val events = LinkedBlockingQueue<PendingJavaEvent>()
+    runtime.javaEvents = { event, checker ->
+      CompletableFuture<Unit>().also { events.add(PendingJavaEvent(event, checker, it)) }
+    }
+    return events
+  }
+
+  private fun takeJavaEvent(events: LinkedBlockingQueue<PendingJavaEvent>): PendingJavaEvent =
+      checkNotNull(events.poll(2, TimeUnit.SECONDS)) { "Java event did not start" }
+
+  private fun assertWorkerAvailable(connection: KotlinAnalysisBackendConnection) {
+    var executed = false
+    connection.sendRequest("worker-barrier", com.google.gson.JsonObject()) { executed = true }
+    assertTrue(executed)
+  }
+
+  private data class PendingJavaEvent(
+      val event: JavaDocumentEvent,
+      val cancelChecker: ICancelChecker,
+      val stage: CompletableFuture<Unit>,
+  )
+
   private class FakeRuntime(private val startResult: Boolean) : KotlinAnalysisRuntime {
-    var closed = false
+    @Volatile var closed = false
     var closeCalls = 0
+    val closedSignal = CountDownLatch(1)
+    var javaEvents: ((JavaDocumentEvent, ICancelChecker) -> CompletionStage<Unit>)? = null
+    val fileEvents = LinkedBlockingQueue<String>()
     var hoverCalls = 0
     var hoverFailure: Throwable? = null
     var hoverThread: String? = null
@@ -582,6 +927,19 @@ class KotlinAnalysisBackendConnectionTest {
     }
 
     override fun start(): Boolean = startResult
+
+    override fun onJavaDocumentEvent(event: JavaDocumentEvent, cancelChecker: ICancelChecker): CompletionStage<Unit> =
+        javaEvents?.invoke(event, cancelChecker) ?: super.onJavaDocumentEvent(event, cancelChecker)
+
+    override fun onFileOpened(path: Path) { fileEvents.add("open:$path") }
+    override fun onFileContentChanged(path: Path, edit: com.tom.rv2ide.projects.models.OneHopDocumentEdit?) {
+      fileEvents.add("change:$path")
+    }
+    override fun onFileSaved(path: Path) { fileEvents.add("save:$path") }
+    override fun onFileClosed(path: Path) { fileEvents.add("close:$path") }
+    override fun onFileCreated(path: Path) { fileEvents.add("create:$path") }
+    override fun onFileRemoved(path: Path) { fileEvents.add("remove:$path") }
+    override fun onFileMoved(fromPath: Path, toPath: Path) { fileEvents.add("move:$fromPath:$toPath") }
 
     override fun analyze(
         path: Path,
@@ -625,6 +983,7 @@ class KotlinAnalysisBackendConnectionTest {
     override fun close() {
       closeCalls++
       closed = true
+      closedSignal.countDown()
     }
   }
 }

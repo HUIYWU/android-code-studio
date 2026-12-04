@@ -12,12 +12,12 @@ internal class LiveIdWordCandidates private constructor(
     private val postings: LongArray,
     val postingCount: Int,
 ) {
-  private companion object {
+  companion object {
     const val MAX_POSTINGS = 1_048_576
     const val MAX_FILES = 65_536
-    const val MASK_BITS = 16
-    const val MASK_LIMIT = 0xffff
-    const val WORD_BITS = 32
+    private const val MASK_BITS = 16
+    private const val MASK_LIMIT = 0xffff
+    private const val WORD_BITS = 32
   }
 
   class Builder {
@@ -68,6 +68,7 @@ internal class LiveIdWordCandidates private constructor(
   private class Range(val entry: IdIndexEntry, val word: Long, val start: Int, val end: Int)
   private var sorted = false
 
+  @Synchronized
   fun sortIfNeeded(): Boolean {
     if (sorted) return false
     ProgressManager.checkCanceled()
@@ -80,6 +81,7 @@ internal class LiveIdWordCandidates private constructor(
   fun processAll(
       keys: Set<IdIndexEntry>,
       scope: GlobalSearchScope,
+      excludedFiles: Set<VirtualFile> = emptySet(),
       processor: (VirtualFile, Map<IdIndexEntry, Int>) -> Boolean,
   ): Boolean {
     val ranges = keys.map { entry ->
@@ -96,7 +98,7 @@ internal class LiveIdWordCandidates private constructor(
       val packed = postings[index].toInt()
       val fileId = packed ushr MASK_BITS
       val file = files[fileId]
-      if (!file.isValid || !scope.contains(file)) continue
+      if (file in excludedFiles || !file.isValid || !scope.contains(file)) continue
       val seedMask = packed and MASK_LIMIT
       val masks = if (others.isEmpty()) mapOf(seed.entry to seedMask) else {
         val found = HashMap<IdIndexEntry, Int>(ranges.size)

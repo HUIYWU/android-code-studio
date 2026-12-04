@@ -13,6 +13,7 @@ import com.tom.rv2ide.lsp.models.LineIndex
 import com.tom.rv2ide.models.Range
 import com.tom.rv2ide.progress.ICancelChecker
 import java.nio.file.Path
+import org.jetbrains.kotlin.com.intellij.codeInsight.daemon.impl.InspectionVisitorOptimizer
 import org.jetbrains.kotlin.com.intellij.codeInspection.CapturingCleanerInspection
 import org.jetbrains.kotlin.com.intellij.codeInspection.ClassGetClassInspection
 import org.jetbrains.kotlin.com.intellij.codeInspection.ComparatorResultComparisonInspection
@@ -122,8 +123,6 @@ internal object JavaPsiDiagnosticsCollector {
     val trace = IdeLogConfig.shouldLogInfo()
     val startedAt = if (trace) System.nanoTime() else 0L
     var codeserverNs = 0L
-    var unresolvedMethodNs = 0L
-    var elements = 0
     val lineIndex = LineIndex.from(file.text)
     val result = ArrayList<DiagnosticItem>()
     val collector = JavaErrorCollector(file) { error ->
@@ -176,12 +175,14 @@ internal object JavaPsiDiagnosticsCollector {
         RedundantComparatorComparingInspection(),
     )
     val inspectionManager = InspectionManager.getInstance(file.project)
-    val inspectionRuns = inspections.map { inspection ->
+    val inspectionRuns = inspections.mapNotNull { inspection ->
+      cancelChecker.abortIfCancelled()
       val initStartedAt = if (trace) System.nanoTime() else 0L
       val holder = ProblemsHolder(inspectionManager, file, true)
       val session = LocalInspectionToolSession(file, file.textRange, file.textRange, HighlightSeverity.INFORMATION)
       val onTheFly = inspection !is UncheckedWarningLocalInspection
       val visitor = InspectionEngine.createVisitor(inspection, holder, onTheFly, session)
+      if (visitor === PsiElementVisitor.EMPTY_VISITOR) return@mapNotNull null
       inspection.inspectionStarted(session, onTheFly)
       InspectionRun(inspection, holder, session, visitor).also {
         if (trace) it.initNs = System.nanoTime() - initStartedAt
@@ -189,69 +190,63 @@ internal object JavaPsiDiagnosticsCollector {
     }
     val setupNs = if (trace) System.nanoTime() - startedAt else 0L
     val walkStartedAt = if (trace) System.nanoTime() else 0L
+    val elements = ArrayList<PsiElement>()
+    var elementCollectionNs = 0L
+    var optimizerNs = 0L
     var walked = false
     try {
+      val elementsStartedAt = if (trace) System.nanoTime() else 0L
       file.accept(object : PsiRecursiveElementWalkingVisitor() {
         override fun visitElement(element: PsiElement) {
           cancelChecker.abortIfCancelled()
-          if (trace) elements++
-          for (run in inspectionRuns) {
-            val problemsBefore = run.holder.results.size
-            if (!trace) {
-              element.accept(run.visitor)
-            } else {
-              val method = if (run.tool is RedundantThrowsDeclarationLocalInspection) element as? PsiMethod else null
-              val visitorStartedAt = System.nanoTime()
-              var completed = false
-              try {
-                element.accept(run.visitor)
-                completed = true
-              } finally {
-                val elapsed = System.nanoTime() - visitorStartedAt
-                run.visitNs += elapsed
-                run.visits++
-                if (method != null) {
-                  KlsLogs.info(
-                      "Java inspect throws method perf: file={}, version={}, revision={}, method={}, offset={}, durationUs={}, addedProblems={}, completed={}",
-                      path, documentVersion, documentRevision, method.name, method.textRange.startOffset,
-                      elapsed / 1_000L, run.holder.results.size - problemsBefore, completed,
-                  )
-                }
-              }
-            }
+          elements.add(element)
+          super.visitElement(element)
+        }
+      })
+      if (trace) elementCollectionNs = System.nanoTime() - elementsStartedAt
+      val optimizerStartedAt = if (trace) System.nanoTime() else 0L
+      val optimizer = InspectionVisitorOptimizer(elements)
+      if (trace) optimizerNs = System.nanoTime() - optimizerStartedAt
+      for (run in inspectionRuns) {
+        cancelChecker.abortIfCancelled()
+        val visitorStartedAt = if (trace) System.nanoTime() else 0L
+        try {
+          optimizer.acceptElements(elements, run.acceptingTypes) { element ->
+            cancelChecker.abortIfCancelled()
+            if (trace) run.visits++
+            element.accept(run.visitor)
           }
+        } finally {
+          if (trace) run.visitNs = System.nanoTime() - visitorStartedAt
+        }
+      }
+      val codeserverStartedAt = if (trace) System.nanoTime() else 0L
+      try {
+        for (element in elements) {
+          cancelChecker.abortIfCancelled()
           if (element is PsiErrorElement) {
             val rawRange = requireNotNull(element.textRange)
             result += toSyntaxDiagnostic(element, rawRange, lineIndex)
           }
-          val codeserverStartedAt = if (trace) System.nanoTime() else 0L
-          try {
-            collector.processElement(element)
-          } finally {
-            if (trace) codeserverNs += System.nanoTime() - codeserverStartedAt
-          }
+          collector.processElement(element)
           if (element is PsiMethodCallExpression) {
-            val unresolvedStartedAt = if (trace) System.nanoTime() else 0L
-            try {
-              unresolvedMethodTarget(element, path, documentVersion, documentRevision)?.let { target ->
-                result += DiagnosticItem(
-                    message = "Cannot resolve method '${target.methodName}'",
-                    code = JavaUnresolvedMethodDiagnostic.CODE,
-                    range = Range(
-                        lineIndex.indexToPosition(target.highlightStart),
-                        lineIndex.indexToPosition(target.highlightEnd),
-                    ),
-                    source = JavaUnresolvedMethodDiagnostic.SOURCE,
-                    severity = DiagnosticSeverity.ERROR,
-                ).also { it.extra = target }
-              }
-            } finally {
-              if (trace) unresolvedMethodNs += System.nanoTime() - unresolvedStartedAt
+            unresolvedMethodTarget(element, path, documentVersion, documentRevision)?.let { target ->
+              result += DiagnosticItem(
+                  message = "Cannot resolve method '${target.methodName}'",
+                  code = JavaUnresolvedMethodDiagnostic.CODE,
+                  range = Range(
+                      lineIndex.indexToPosition(target.highlightStart),
+                      lineIndex.indexToPosition(target.highlightEnd),
+                  ),
+                  source = JavaUnresolvedMethodDiagnostic.SOURCE,
+                  severity = DiagnosticSeverity.ERROR,
+              ).also { it.extra = target }
             }
           }
-          super.visitElement(element)
         }
-      })
+      } finally {
+        if (trace) codeserverNs = System.nanoTime() - codeserverStartedAt
+      }
       walked = true
     } finally {
       val walkNs = if (trace) System.nanoTime() - walkStartedAt else 0L
@@ -264,17 +259,31 @@ internal object JavaPsiDiagnosticsCollector {
         }
       }
       if (trace) {
-        inspectionRuns.forEach { run ->
-          KlsLogs.info(
-              "Java inspect tool perf: file={}, version={}, revision={}, tool={}, initUs={}, visits={}, visitUs={}, finishUs={}, problems={}, walked={}",
-              path, documentVersion, documentRevision, run.tool.shortName, run.initNs / 1_000L,
-              run.visits, run.visitNs / 1_000L, run.finishNs / 1_000L, run.holder.results.size, walked,
-          )
+        val visits = inspectionRuns.sumOf { it.visits.toLong() }
+        val potentialVisits = elements.size.toLong() * inspectionRuns.size
+        val topTools = inspectionRuns.sortedByDescending { it.initNs + it.visitNs + it.finishNs }
+            .take(5).joinToString(";") { run ->
+              "${run.tool.shortName}:initUs=${run.initNs / 1_000L}/visitUs=${run.visitNs / 1_000L}/finishUs=${run.finishNs / 1_000L}/visits=${run.visits}/problems=${run.holder.results.size}"
+            }
+        if (IdeLogConfig.shouldLogDebug()) {
+          inspectionRuns.forEach { run ->
+            KlsLogs.debug(
+                "Java inspect tool perf: file={}, version={}, revision={}, tool={}, initUs={}, visits={}, visitUs={}, finishUs={}, problems={}, fullDispatch={}, walked={}",
+                path, documentVersion, documentRevision, run.tool.shortName, run.initNs / 1_000L,
+                run.visits, run.visitNs / 1_000L, run.finishNs / 1_000L, run.holder.results.size,
+                PsiElement::class.java in run.acceptingTypes, walked,
+            )
+          }
         }
         KlsLogs.info(
-            "Java inspect walk perf: file={}, version={}, revision={}, setupUs={}, walkUs={}, elements={}, visitorUs={}, codeserverUs={}, unresolvedMethodUs={}, walked={}",
-            path, documentVersion, documentRevision, setupNs / 1_000L, walkNs / 1_000L, elements,
-            inspectionRuns.sumOf { it.visitNs } / 1_000L, codeserverNs / 1_000L, unresolvedMethodNs / 1_000L, walked,
+            "Java inspect walk perf: file={}, version={}, revision={}, setupUs={}, walkUs={}, elementCollectionUs={}, optimizerUs={}, elements={}, tools={}, emptyTools={}, fullDispatchTools={}, potentialVisits={}, visits={}, skippedVisits={}, visitorUs={}, codeserverPassUs={}, walked={}, topTools={}",
+            path, documentVersion, documentRevision, setupNs / 1_000L, walkNs / 1_000L,
+            elementCollectionNs / 1_000L, optimizerNs / 1_000L, elements.size,
+            inspectionRuns.size, inspections.size - inspectionRuns.size,
+            inspectionRuns.count { PsiElement::class.java in it.acceptingTypes },
+            potentialVisits, visits, if (walked) potentialVisits - visits else -1L,
+            inspectionRuns.sumOf { it.visitNs } / 1_000L,
+            codeserverNs / 1_000L, walked, topTools,
         )
       }
     }
@@ -637,6 +646,7 @@ internal object JavaPsiDiagnosticsCollector {
       val session: LocalInspectionToolSession,
       val visitor: PsiElementVisitor,
   ) {
+    val acceptingTypes = InspectionVisitorOptimizer.getAcceptingPsiTypes(visitor)
     var initNs = 0L
     var visitNs = 0L
     var finishNs = 0L

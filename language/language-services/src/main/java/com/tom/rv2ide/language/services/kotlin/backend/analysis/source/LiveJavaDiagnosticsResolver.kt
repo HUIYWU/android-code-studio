@@ -6,6 +6,7 @@ import com.tom.rv2ide.language.services.java.diagnostics.JavaPsiDiagnosticsColle
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.environment.LiveAnalysisEnvironment
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.environment.analysisRead
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.registrar.LiveFileBasedIndex
+import com.tom.rv2ide.language.services.kotlin.backend.analysis.registrar.LiveStubIndex
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.scheduler.AnalysisApiGuard
 import com.tom.rv2ide.language.services.kotlin.logging.KlsLogs
 import com.tom.rv2ide.lsp.models.DiagnosticItem
@@ -20,6 +21,7 @@ import org.jetbrains.kotlin.com.intellij.openapi.progress.ProgressManager
 import org.jetbrains.kotlin.com.intellij.openapi.progress.StandardProgressIndicator
 import org.jetbrains.kotlin.com.intellij.openapi.progress.WrappedProgressIndicator
 import org.jetbrains.kotlin.com.intellij.openapi.util.Computable
+import org.jetbrains.kotlin.com.intellij.psi.stubs.StubIndex
 import org.jetbrains.kotlin.com.intellij.util.indexing.FileBasedIndex
 
 internal fun <T> withJavaDiagnosticProgress(cancelChecker: ICancelChecker, action: () -> T): T {
@@ -100,17 +102,16 @@ internal class LiveJavaDiagnosticsResolver(
             snapshotChecker.abortIfCancelled()
             stage = "java-diagnostics"
             withJavaDiagnosticProgress(snapshotChecker) {
-              (FileBasedIndex.getInstance() as LiveFileBasedIndex).withIdQueryCache {
-                val collected = JavaPsiDiagnosticsCollector.collect(
-                    psiFile, normalized, documentVersion, documentRevision, snapshotChecker,
-                )
-                if (trace) {
-                  KlsLogs.info(
-                      "Java diagnostics full collect: file={}, revision={}, diagnostics={}",
-                      normalized, documentRevision, collected.items.size,
-                  )
+              (FileBasedIndex.getInstance() as LiveFileBasedIndex).withIdQueryCache(
+                  normalized, documentVersion, documentRevision,
+              ) {
+                (StubIndex.getInstance() as LiveStubIndex).withQuerySummary(
+                    normalized, documentVersion, documentRevision,
+                ) {
+                  JavaPsiDiagnosticsCollector.collect(
+                      psiFile, normalized, documentVersion, documentRevision, snapshotChecker,
+                  ).items
                 }
-                collected.items
               }
             }.also {
               if (trace) {

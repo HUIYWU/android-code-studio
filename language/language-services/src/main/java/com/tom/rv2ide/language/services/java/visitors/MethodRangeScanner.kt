@@ -66,9 +66,7 @@ class MethodRangeScanner(val task: JavacTaskImpl) :
     val end = getEndPosition(node)
 
     if (start == null || end == null) {
-      if (node.name.contentEquals("<init>")) {
-        log.debug("Constructor skipped because javac returned an invalid source position")
-      } else {
+      if (!node.name.contentEquals("<init>")) {
         log.warn("Method '{}' skipped. Invalid position.", node.name)
       }
       return

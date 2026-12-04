@@ -189,8 +189,8 @@ internal class LiveJavaPsiResolver(
   override fun kotlinTopLevelTypes(
       modulePath: String,
       cancelChecker: ICancelChecker,
-  ): Set<String>? {
-    if (environment.sourceModulesByPath[modulePath] == null) return null
+  ): Set<String>? = withMetadataAccess(cancelChecker) {
+    if (environment.sourceModulesByPath[modulePath] == null) return@withMetadataAccess null
     val metadataIndex = environment.metadataIndex
     val visibleModules =
         buildSet {
@@ -237,14 +237,15 @@ internal class LiveJavaPsiResolver(
         if (declaration.kind == KotlinSourceDeclarationKind.FACADE) types.add(declaration.name)
       }
     }
-    if (types.isEmpty()) return null
-    return types
+    types.takeIf { it.isNotEmpty() }
   }
 
-  override fun metadataRevision(): Long = environment.metadataIndex.revision()
+  override fun metadataRevision(): Long = withMetadataAccess(ICancelChecker.NOOP) {
+    environment.metadataIndex.revision()
+  }
 
-  override fun kotlinTypeSourceFiles(modulePath: String, qualifiedName: String): List<Path> {
-    if (environment.sourceModulesByPath[modulePath] == null) return emptyList()
+  override fun kotlinTypeSourceFiles(modulePath: String, qualifiedName: String): List<Path> = withMetadataAccess(ICancelChecker.NOOP) {
+    if (environment.sourceModulesByPath[modulePath] == null) return@withMetadataAccess emptyList()
     val metadataIndex = environment.metadataIndex
     val visibleModules =
         buildSet {
@@ -253,7 +254,7 @@ internal class LiveJavaPsiResolver(
         }
     fun visible(path: Path): Boolean =
         metadataIndex.metadata(path)?.ownerModulePath?.let { it in visibleModules } == true
-    val fqName = runCatching { FqName(qualifiedName) }.getOrNull() ?: return emptyList()
+    val fqName = runCatching { FqName(qualifiedName) }.getOrNull() ?: return@withMetadataAccess emptyList()
     val classPaths =
         runCatching { metadataIndex.classLikeDeclarations(ClassId.topLevel(fqName)) }
             .getOrDefault(emptyList())
@@ -261,8 +262,15 @@ internal class LiveJavaPsiResolver(
             .map { it.path }
     val facadePaths =
         metadataIndex.facadeDeclarations(fqName).filter { visible(it.path) }.map { it.path }
-    return (classPaths + facadePaths).distinct()
+    (classPaths + facadePaths).distinct()
   }
+
+  private fun <T> withMetadataAccess(cancelChecker: ICancelChecker, action: () -> T): T =
+      AnalysisApiGuard.withAccess(cancelChecker) {
+        ApplicationManager.getApplication().runReadAction(Computable {
+          environment.project.analysisRead(action)
+        })
+      }
 
   private fun KaSession.signatureFor(
       declaration: KtDeclaration,
@@ -391,12 +399,16 @@ internal class LiveJavaPsiResolver(
       AnalysisApiGuard.withAccess(cancelChecker) {
         ApplicationManager.getApplication().runReadAction(Computable {
           environment.project.analysisRead {
-            val file = environment.javaFiles.currentFile(javaFile.normalize())
+            val normalized = javaFile.normalize()
+            val snapshot = FileManager.getActiveDocumentSnapshot(normalized) ?: return@analysisRead null
+            val file = environment.javaFiles.currentFile(normalized, snapshot.version, snapshot.revision)
                 ?: return@analysisRead null
             if (offset !in 0 until file.textLength) return@analysisRead null
             cancelChecker.abortIfCancelled()
             val leaf = file.findElementAt(offset) ?: return@analysisRead null
-            action(file, leaf)
+            val result = action(file, leaf)
+            val current = FileManager.getActiveDocumentSnapshot(normalized)
+            if (current?.version == snapshot.version && current.revision == snapshot.revision) result else null
           }
         })
       }

@@ -63,7 +63,7 @@ class JavaPsiWarningDiagnosticsTest {
         openDocument(file, content, version = 1, revision = 1L)
         try {
           KotlinAnalysisTestSupport.withRuntime(workspace) { runtime ->
-            KotlinAnalysisTestSupport.runAnalysis { runtime.onFileOpened(file) }
+            KotlinAnalysisTestSupport.javaDocumentEvent(runtime, file)
             val initial = sharedDiagnostics(file, 1, 1L)
             val staticAccessWarnings = initial.filter { it.code == "AccessStaticViaInstance" }
             assertEquals(2, staticAccessWarnings.size)
@@ -85,7 +85,7 @@ class JavaPsiWarningDiagnosticsTest {
 
             val edited = content.replace("@SuppressWarnings(\"static-access\")", "")
             changeDocument(file, content, edited, version = 2, revision = 2L)
-            KotlinAnalysisTestSupport.runAnalysis { runtime.onFileContentChanged(file) }
+            KotlinAnalysisTestSupport.javaDocumentEvent(runtime, file, JavaDocumentEvent.Kind.CHANGE)
             val afterEdit = sharedDiagnostics(file, 2, 2L)
             assertEquals(3, afterEdit.count { it.code == "AccessStaticViaInstance" })
             assertTrue(afterEdit.any { it.severity == DiagnosticSeverity.ERROR })

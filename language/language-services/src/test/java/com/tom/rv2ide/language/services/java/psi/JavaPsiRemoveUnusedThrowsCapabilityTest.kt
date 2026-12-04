@@ -265,6 +265,7 @@ class JavaPsiRemoveUnusedThrowsCapabilityTest {
                   val second = IdIndexEntry("publicThrows1501", true)
                   val stopped = IdIndexEntry("IOException", true)
                   val interrupted = IdIndexEntry("actual", true)
+                  val withoutTarget = GlobalSearchScope.notScope(scope)
                   liveIndex.withIdQueryCache {
                     assertEquals(setOf(virtualFile), index.getContainingFiles(IdIndex.NAME, present, queryScope).toSet())
                     val fullScanVisits = queryScope.visits
@@ -303,7 +304,6 @@ class JavaPsiRemoveUnusedThrowsCapabilityTest {
                     queryScope.visits = 0
                     assertEquals(setOf(virtualFile), index.getContainingFiles(IdIndex.NAME, present, effectiveScope).toSet())
                     assertEquals(1, queryScope.visits)
-                    val withoutTarget = GlobalSearchScope.notScope(scope)
                     queryScope.visits = 0
                     assertTrue(index.getContainingFiles(IdIndex.NAME, present, queryScope.intersectWith(withoutTarget)).isEmpty())
                     assertEquals(1, queryScope.visits)

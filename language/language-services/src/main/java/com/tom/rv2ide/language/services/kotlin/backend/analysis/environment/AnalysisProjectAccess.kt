@@ -6,18 +6,61 @@ import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.read
 import kotlin.concurrent.write
 
-private val analysisLockKey = Key.create<ReentrantReadWriteLock>("acs.kotlin.analysis.project.lock")
+private class AnalysisProjectState {
+  val lock = ReentrantReadWriteLock(true)
+  @Volatile var failure: Throwable? = null
+
+  fun checkAvailable() {
+    failure?.let { throw IllegalStateException("Analysis environment has failed", it) }
+  }
+}
+
+private val analysisStateKey = Key.create<AnalysisProjectState>("acs.kotlin.analysis.project.state")
 
 internal fun Project.installAnalysisProjectLock() {
-  putUserData(analysisLockKey, ReentrantReadWriteLock(true))
+  putUserData(analysisStateKey, AnalysisProjectState())
+}
+
+internal val Project.analysisFailure: Throwable?
+  get() = checkNotNull(getUserData(analysisStateKey)).failure
+
+internal fun Project.invalidateAnalysis(failure: Throwable) {
+  val state = checkNotNull(getUserData(analysisStateKey))
+  state.lock.write {
+    if (state.failure == null) state.failure = failure
+  }
 }
 
 internal fun <T> Project.analysisRead(action: () -> T): T {
-  val lock = checkNotNull(getUserData(analysisLockKey))
-  return lock.read(action)
+  val state = checkNotNull(getUserData(analysisStateKey))
+  return state.lock.read {
+    state.checkAvailable()
+    action().also { state.checkAvailable() }
+  }
 }
 
 internal fun <T> Project.analysisWrite(action: () -> T): T {
-  val lock = checkNotNull(getUserData(analysisLockKey))
-  return lock.write(action)
+  val state = checkNotNull(getUserData(analysisStateKey))
+  return state.lock.write {
+    state.checkAvailable()
+    action().also { state.checkAvailable() }
+  }
+}
+
+internal fun <T> Project.analysisMutation(action: () -> T): T {
+  val state = checkNotNull(getUserData(analysisStateKey))
+  return state.lock.write {
+    state.checkAvailable()
+    try {
+      action().also { state.checkAvailable() }
+    } catch (failure: Throwable) {
+      if (state.failure == null) state.failure = failure
+      throw failure
+    }
+  }
+}
+
+internal fun <T> Project.analysisCleanup(action: () -> T): T {
+  val state = checkNotNull(getUserData(analysisStateKey))
+  return state.lock.write(action)
 }

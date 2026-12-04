@@ -1,6 +1,6 @@
 package com.tom.rv2ide.language.services.java.formatting
 
-import com.tom.rv2ide.language.services.kotlin.backend.analysis.environment.KotlinApplicationEnvironmentPin
+import com.tom.rv2ide.language.services.kotlin.backend.analysis.environment.KotlinProjectEnvironmentBootstrap
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.scheduler.AnalysisApiGuard
 import com.tom.rv2ide.lsp.models.CodeFormatResult
 import com.tom.rv2ide.lsp.models.FormatCodeParams
@@ -11,9 +11,7 @@ import org.jetbrains.kotlin.K1Deprecation
 import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
 import org.jetbrains.kotlin.analysis.api.KaImplementationDetail
 import org.jetbrains.kotlin.analysis.api.standalone.base.projectStructure.ApplicationServiceRegistration
-import org.jetbrains.kotlin.analysis.api.standalone.base.projectStructure.StandaloneProjectFactory
 import org.jetbrains.kotlin.cli.common.CLIConfigurationKeys
-import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreApplicationEnvironmentMode
 import org.jetbrains.kotlin.com.intellij.formatting.FormatTextRanges
 import org.jetbrains.kotlin.com.intellij.formatting.FormatterEx
 import org.jetbrains.kotlin.com.intellij.formatting.FormatterTagHandler
@@ -113,10 +111,7 @@ internal class StandaloneJavaFormatter(private val intellijPluginRoot: String) :
     val configuration = CompilerConfiguration().apply {
       put(CLIConfigurationKeys.INTELLIJ_PLUGIN_ROOT, intellijPluginRoot)
     }
-    val environment = StandaloneProjectFactory.createProjectEnvironment(
-        disposable, KotlinCoreApplicationEnvironmentMode.Production, configuration,
-    )
-    KotlinApplicationEnvironmentPin.ensure(configuration)
+    val environment = KotlinProjectEnvironmentBootstrap.createProjectEnvironment(disposable, configuration)
     val application = environment.environment.application
     ApplicationServiceRegistration.registerWithCustomRegistration(
         application, listOf(StandaloneJavaFormattingRegistrar),

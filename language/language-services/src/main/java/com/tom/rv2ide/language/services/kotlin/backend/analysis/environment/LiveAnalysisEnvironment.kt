@@ -26,6 +26,7 @@ import com.tom.rv2ide.language.services.kotlin.backend.analysis.live.LiveSourceF
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.registrar.LiveAnalysisServiceRegistrar
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.registrar.LiveProjectFiles
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.registrar.LiveLibraryBytecodeRoots
+import com.tom.rv2ide.language.services.kotlin.backend.analysis.scheduler.AnalysisApiGuard
 import com.tom.rv2ide.progress.ICancelChecker
 import org.jetbrains.kotlin.com.intellij.java.library.JavaLibraryModificationTracker
 import org.jetbrains.kotlin.com.intellij.openapi.application.ApplicationManager
@@ -64,7 +65,6 @@ import org.jetbrains.kotlin.analysis.api.standalone.base.projectStructure.Standa
 import org.jetbrains.kotlin.cli.common.CLIConfigurationKeys
 import org.jetbrains.kotlin.cli.common.messages.MessageCollector
 import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCliJavaFileManagerImpl
-import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreApplicationEnvironmentMode
 import org.jetbrains.kotlin.cli.jvm.modules.CliJavaModuleFinder
 import org.jetbrains.kotlin.cli.jvm.modules.CliJavaModuleResolver
 import org.jetbrains.kotlin.cli.jvm.modules.JavaModuleGraph
@@ -164,6 +164,15 @@ internal class LiveAnalysisEnvironment(
     return runtimeGraph.libraryRootsByModule[modulePath].orEmpty().map { it.path }
   }
 
+  val isAvailable: Boolean
+    get() = !closed.get() && (!::project.isInitialized || project.analysisFailure == null)
+
+  fun invalidate(failure: Throwable) {
+    AnalysisApiGuard.withAccess(ICancelChecker.NOOP) {
+      project.invalidateAnalysis(failure)
+    }
+  }
+
   fun configureRefreshScheduler(schedule: (Path, () -> Unit) -> Unit) {
     if (::liveIndex.isInitialized) liveIndex.configureRefreshScheduler(schedule)
   }
@@ -191,13 +200,7 @@ internal class LiveAnalysisEnvironment(
     }
 
     return try {
-      val projectEnvironment = StandaloneProjectFactory.createProjectEnvironment(
-          disposable,
-          KotlinCoreApplicationEnvironmentMode.Production,
-          configuration,
-      )
-      // Keep the shared Production application alive after this workspace is closed.
-      KotlinApplicationEnvironmentPin.ensure(configuration)
+      val projectEnvironment = KotlinProjectEnvironmentBootstrap.createProjectEnvironment(disposable, configuration)
       project = projectEnvironment.project
       project.installAnalysisProjectLock()
       val application = projectEnvironment.environment.application
@@ -386,6 +389,7 @@ val allModules = modules +
           project,
           sourceRegistry,
           project.getService(JavaFileManager::class.java) as KotlinCliJavaFileManager,
+          javaSourceIndex,
           onChanged = { JavaDiagnosticsInterop.sourceChanged(javaDiagnosticsResolver) },
       )
       project.picoContainer.unregisterComponent(JavaFileManager::class.java.name)
@@ -438,7 +442,9 @@ librarySourceFiles = librarySourceFiles,
        session = StandaloneAnalysisAPISession(projectEnvironment) {
           sourceModules.values.associateWith { module -> liveIndex.currentPsiFilesFor(module) }
         }
-      FileManager.getActiveDocumentFiles().forEach(javaFiles::refresh)
+      FileManager.getActiveDocumentFiles().filter { it.toString().endsWith(".java") }.forEach { path ->
+        javaFiles.refresh(path)?.let(javaSourceIndex::publishDocument)
+      }
          true
 } catch (t: Throwable) {
         startFailure = t

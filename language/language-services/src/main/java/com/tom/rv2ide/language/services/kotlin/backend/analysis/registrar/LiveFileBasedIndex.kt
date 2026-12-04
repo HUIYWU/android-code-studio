@@ -75,19 +75,16 @@ internal class LiveFileBasedIndex : FileBasedIndex() {
     fun get(key: Any): IdSnapshot? = entries[key]
 
     @Synchronized
-    fun put(key: Any, value: IdSnapshot): Int {
+    fun put(key: Any, value: IdSnapshot) {
       entries.remove(key)?.let { maskEntries -= it.masks.size }
-      if (value.masks.size > MAX_FILE_MASKS) return 0
+      if (value.masks.size > MAX_FILE_MASKS) return
       entries[key] = value
       maskEntries += value.masks.size
-      var evicted = 0
       val iterator = entries.entries.iterator()
       while (entries.size > MAX_FILES || maskEntries > MAX_MASKS) {
         maskEntries -= iterator.next().value.masks.size
         iterator.remove()
-        evicted++
       }
-      return evicted
     }
 
     @Synchronized
@@ -123,18 +120,58 @@ internal class LiveFileBasedIndex : FileBasedIndex() {
     }
   }
 
+  private class IdWordCandidateState(
+      val fileSetRevision: Long,
+      val mappingRevision: Long,
+      val snapshots: Map<VirtualFile, IdSnapshot>,
+      val candidates: LiveIdWordCandidates,
+      val replacements: Map<VirtualFile, Map<IdIndexEntry, Int>> = emptyMap(),
+  ) {
+    fun processAll(
+        keys: Set<IdIndexEntry>,
+        scope: GlobalSearchScope,
+        processor: (VirtualFile, Map<IdIndexEntry, Int>) -> Boolean,
+    ): Boolean {
+      if (!candidates.processAll(keys, scope, replacements.keys, processor)) return false
+      for ((file, masks) in replacements) {
+        ProgressManager.checkCanceled()
+        if (!file.isValid || !scope.contains(file) || !keys.all(masks::containsKey)) continue
+        if (!processor(file, masks)) return false
+      }
+      return true
+    }
+  }
+
+  private class IdWordCandidateInputs {
+    var snapshots: HashMap<VirtualFile, IdSnapshot>? = HashMap()
+      private set
+    private var maskCount = 0L
+
+    fun add(file: VirtualFile, snapshot: IdSnapshot) {
+      val entries = snapshots ?: return
+      if (snapshot.masks.isEmpty()) return
+      entries.put(file, snapshot)?.let { maskCount -= it.masks.size }
+      maskCount += snapshot.masks.size
+      if (entries.size > LiveIdWordCandidates.MAX_FILES || maskCount > LiveIdWordCandidates.MAX_POSTINGS) {
+        snapshots = null
+      }
+    }
+  }
+
   private class IdWordCandidateBuild(
       val project: Project,
       val fileSetRevision: Long,
       val mappingRevision: Long,
   ) {
-    var candidates: LiveIdWordCandidates? = null
+    var candidates: IdWordCandidateState? = null
 
     fun matches(project: Project, fileSetRevision: Long, mappingRevision: Long): Boolean =
         this.project === project && this.fileSetRevision == fileSetRevision && this.mappingRevision == mappingRevision
   }
 
-  private class IdQueryCache {
+  private val idWordCandidates = ConcurrentHashMap<Project, IdWordCandidateState>()
+
+  private class IdQueryCache(val summary: IdQuerySummary? = null) {
     private val entries = LinkedHashMap<IdQueryKey, Map<VirtualFile, Int>>(16, 0.75f, true)
     private var candidateCount = 0
     var wordCandidateBuild: IdWordCandidateBuild? = null
@@ -183,18 +220,52 @@ internal class LiveFileBasedIndex : FileBasedIndex() {
 
   private val idQueryCache = ThreadLocal<IdQueryCache>()
 
-  fun <T> withIdQueryCache(action: () -> T): T {
+  fun <T> withIdQueryCache(action: () -> T): T = withIdQueryCache(null, -1, -1L, action)
+
+  fun <T> withIdQueryCache(file: Path?, version: Int, revision: Long, action: () -> T): T {
     val previous = idQueryCache.get()
-    idQueryCache.set(IdQueryCache())
+    val summary = if (IdeLogConfig.shouldLogInfo()) IdQuerySummary() else null
+    idQueryCache.set(IdQueryCache(summary))
+    var completed = false
     try {
-      return action()
+      return action().also { completed = true }
     } finally {
       if (previous == null) idQueryCache.remove() else idQueryCache.set(previous)
+      summary?.let {
+        KlsLogs.info(
+            "Java IdIndex round perf: file={}, version={}, revision={}, queries={}, totalQueryUs={}, maxQueryUs={}, stopped={}, failed={}, enumerations={}, entriesSeen={}, rootSnapshotHits={}, rootSnapshotBuilds={}, enumerationUs={}, snapshots={}, cacheHits={}, rebuilt={}, binaryBuilds={}, textBuilds={}, queryCacheHits={}, wordTableHits={}, wordTableBuilds={}, wordTablePostings={}, wordTableSortUs={}, wordTableReuses={}, wordTableUpdatedFiles={}, wordTableUpdateUs={}, wordTableSize={}, wordTableOverrides={}, diskAttributeReads={}, diskAttributeReuses={}, completed={}",
+            file, version, revision, it.queries, it.totalNs / 1_000L, it.maxNs / 1_000L,
+            it.stopped, it.failed, it.enumerations, it.entriesSeen, it.rootSnapshotHits, it.rootSnapshotBuilds,
+            it.enumerationNs / 1_000L, it.snapshots, it.cacheHits, it.rebuilt, it.binaryBuilds, it.textBuilds,
+            it.queryCacheHits, it.wordTableHits, it.wordTableBuilds, it.wordTablePostings,
+            it.wordTableSortNs / 1_000L, it.wordTableReuses, it.wordTableUpdatedFiles,
+            it.wordTableUpdateNs / 1_000L, it.wordTableSize, it.wordTableOverrides,
+            it.diskAttributeReads, it.diskAttributeReuses, completed,
+        )
+        it.enumeration?.let { enumeration ->
+          KlsLogs.info(
+              "Java IdIndex enumeration perf: file={}, version={}, revision={}, enumerations={}, enumerationUs={}, roots={}, rootSnapshotBuildUs={}, entriesSeen={}, duplicateEntries={}, activeOverrides={}, localEntries={}, archiveEntries={}, missingVirtualFiles={}, scopeRejected={}, activeScopeRejected={}, processed={}, activeFiles={}, directories={}, javaSources={}, javaClasses={}, otherFiles={}, localDirectories={}, localJavaSources={}, localJavaClasses={}, localOtherFiles={}, acceptedInputs={}, rejectedInputs={}, diskAttributeReads={}, diskAttributeReuses={}, sampleInterval={}, localSamples={}, localVfsSampleUs={}, archiveSamples={}, archiveVfsSampleUs={}, classificationSamples={}, classificationSampleUs={}, scopeSamples={}, scopeSampleUs={}, processorSamples={}, processorSampleUs={}, completed={}",
+              file, version, revision, it.enumerations, it.enumerationNs / 1_000L,
+              enumeration.roots, enumeration.snapshotBuildUs, enumeration.entriesSeen,
+              enumeration.duplicateEntries, enumeration.activeOverrides,
+              enumeration.localEntries, enumeration.archiveEntries, enumeration.missingVirtualFiles,
+              enumeration.scopeRejected, enumeration.activeScopeRejected, enumeration.processed, enumeration.activeFiles,
+              enumeration.directories, enumeration.javaSources, enumeration.javaClasses, enumeration.otherFiles,
+              enumeration.localDirectories, enumeration.localJavaSources, enumeration.localJavaClasses, enumeration.localOtherFiles,
+              it.acceptedInputs, it.rejectedInputs, it.diskAttributeReads, it.diskAttributeReuses,
+              enumeration.sampleInterval, enumeration.localSamples, enumeration.localVirtualFileNs / 1_000L,
+              enumeration.archiveSamples, enumeration.archiveVirtualFileNs / 1_000L,
+              enumeration.classificationSamples, enumeration.classificationNs / 1_000L,
+              enumeration.scopeSamples, enumeration.scopeNs / 1_000L,
+              enumeration.processorSamples, enumeration.processorNs / 1_000L, completed,
+          )
+        }
+      }
     }
   }
 
-  private fun snapshotKey(files: LiveProjectFiles, file: VirtualFile): Any {
-    files.activePath(file)?.let { return ActiveKey(it) }
+  private fun snapshotKey(file: VirtualFile, activePath: Path?): Any {
+    activePath?.let { return ActiveKey(it) }
     return if (file is CoreLocalVirtualFile) Path.of(file.path).toAbsolutePath().normalize() else file
   }
   private val bytecodeIndex by lazy { BytecodeAnalysisIndex() }
@@ -208,61 +279,107 @@ internal class LiveFileBasedIndex : FileBasedIndex() {
   private val idIndexer by lazy { idExtension.indexer }
   private val dumbModeAccess = ThreadLocal<DumbModeAccessType>()
 
-  private class IdQueryStats {
-    var candidates = 0
-    var matchedFiles = 0
-    var candidateNs = 0L
-    var consumerNs = 0L
-    var snapshots = 0
-    var queryCacheHits = 0
-    var queryCacheStores = 0
-    var queryCacheCandidates = 0
-    var wordTableHits = 0
-    var wordTablePostings = 0
-    var wordTableSortNs = 0L
-    var cacheHits = 0
-    var cacheMissing = 0
-    var indexStale = 0
-    var indexOnlyStale = 0
-    var binaryIndexOnlyStale = 0
-    var textIndexOnlyStale = 0
-    var fileStale = 0
-    var contentStale = 0
-    var inputStale = 0
-    var cacheEvictions = 0
-    var firstOldIndexStamp = -1L
-    var firstNewIndexStamp = -1L
+  private class IdQuerySummary {
+    var queries = 0
+    var totalNs = 0L
+    var maxNs = 0L
+    var stopped = 0
+    var failed = 0
+    var enumerations = 0
+    var entriesSeen = 0L
+    var rootSnapshotHits = 0
+    var rootSnapshotBuilds = 0
+    var enumerationNs = 0L
+    var snapshots = 0L
+    var cacheHits = 0L
     var rebuilt = 0
     var binaryBuilds = 0
     var textBuilds = 0
-    var rejectedBuilds = 0
-    var vfsInputs = 0
-    var providerInputs = 0
-    var documentInputs = 0
-    var textChars = 0L
-    var generatedKeys = 0L
-    var snapshotNs = 0L
-    var prepareNs = 0L
-    var contentCreateNs = 0L
-    var mapNs = 0L
+    var queryCacheHits = 0
+    var wordTableHits = 0
+    var wordTableBuilds = 0
+    var wordTablePostings = 0L
+    var wordTableSortNs = 0L
+    var wordTableReuses = 0
+    var wordTableUpdatedFiles = 0
+    var wordTableUpdateNs = 0L
+    var wordTableSize = 0
+    var wordTableOverrides = 0
+    var diskAttributeReads = 0L
+    var diskAttributeReuses = 0L
+    var acceptedInputs = 0L
+    var rejectedInputs = 0L
+    var enumeration: LiveProjectFiles.ProcessStats? = null
+
+    fun record(stats: IdQueryStats, durationNs: Long, outcome: String) {
+      queries++
+      totalNs += durationNs
+      maxNs = maxOf(maxNs, durationNs)
+      if (outcome == "stopped") stopped++
+      if (outcome == "failed" || outcome == "cancelled") failed++
+      enumerations += stats.enumerations
+      entriesSeen += stats.entriesSeen
+      rootSnapshotHits += stats.rootSnapshotHits
+      rootSnapshotBuilds += stats.rootSnapshotBuilds
+      enumerationNs += stats.enumerationNs
+      snapshots += stats.snapshots
+      cacheHits += stats.cacheHits
+      rebuilt += stats.rebuilt
+      binaryBuilds += stats.binaryBuilds
+      textBuilds += stats.textBuilds
+      queryCacheHits += stats.queryCacheHits
+      wordTableHits += stats.wordTableHits
+      wordTableBuilds += stats.wordTableBuilds
+      wordTablePostings += stats.wordTablePostings
+      wordTableSortNs += stats.wordTableSortNs
+      wordTableReuses += stats.wordTableReuses
+      wordTableUpdatedFiles += stats.wordTableUpdatedFiles
+      wordTableUpdateNs += stats.wordTableUpdateNs
+      wordTableSize = maxOf(wordTableSize, stats.wordTableSize)
+      wordTableOverrides = maxOf(wordTableOverrides, stats.wordTableOverrides)
+      diskAttributeReads += stats.diskAttributeReads
+      diskAttributeReuses += stats.diskAttributeReuses
+      acceptedInputs += stats.acceptedInputs
+      rejectedInputs += stats.rejectedInputs
+      stats.enumeration?.let { current ->
+        val accumulated = enumeration
+        if (accumulated == null) enumeration = current else accumulated.add(current)
+      }
+    }
   }
 
-  private fun traceIdQuery(
-      enabled: Boolean,
-      operation: String,
-      project: Project?,
-      scope: GlobalSearchScope?,
-      describe: () -> String,
-      action: (IdQueryStats?) -> Boolean,
-  ): Boolean {
-    if (!enabled || !IdeLogConfig.shouldLogInfo()) return action(null)
+  private class IdQueryStats {
+    var enumerations = 0
+    var entriesSeen = 0L
+    var rootSnapshotHits = 0
+    var rootSnapshotBuilds = 0
+    var enumerationNs = 0L
+    var wordTableBuilds = 0
+    var snapshots = 0
+    var queryCacheHits = 0
+    var wordTableHits = 0
+    var wordTablePostings = 0
+    var wordTableSortNs = 0L
+    var wordTableReuses = 0
+    var wordTableUpdatedFiles = 0
+    var wordTableUpdateNs = 0L
+    var wordTableSize = 0
+    var wordTableOverrides = 0
+    var diskAttributeReads = 0
+    var diskAttributeReuses = 0
+    var acceptedInputs = 0
+    var rejectedInputs = 0
+    var enumeration: LiveProjectFiles.ProcessStats? = null
+    var cacheHits = 0
+    var rebuilt = 0
+    var binaryBuilds = 0
+    var textBuilds = 0
+  }
+
+  private fun traceIdQuery(enabled: Boolean, action: (IdQueryStats?) -> Boolean): Boolean {
+    val summary = idQueryCache.get()?.summary
+    if (!enabled || summary == null) return action(null)
     val stats = IdQueryStats()
-    val query = System.identityHashCode(stats)
-    KlsLogs.info(
-        "Java IdIndex perf begin: query={}, operation={}, project={}, scope={}, libraries={}, keys={}",
-        query, operation, project?.let { System.identityHashCode(it) }, scope?.javaClass?.name,
-        scope?.isSearchInLibraries(), describe(),
-    )
     val startedAt = System.nanoTime()
     var outcome = "failed"
     try {
@@ -271,30 +388,7 @@ internal class LiveFileBasedIndex : FileBasedIndex() {
       outcome = "cancelled"
       throw cancelled
     } finally {
-      val totalNs = System.nanoTime() - startedAt
-      KlsLogs.info(
-          "Java IdIndex perf end: query={}, operation={}, outcome={}, totalUs={}, candidates={}, matchedFiles={}, candidateUs={}, consumerUs={}, outsideCandidateUs={}, snapshots={}, queryCacheHits={}, queryCacheStores={}, queryCacheCandidates={}, wordTableHits={}, wordTablePostings={}, wordTableSortUs={}, cacheHits={}, cacheMissing={}, indexStale={}, indexOnlyStale={}, binaryIndexOnlyStale={}, textIndexOnlyStale={}, fileStale={}, contentStale={}, inputStale={}, cacheEvictions={}, firstOldIndexStamp={}, firstNewIndexStamp={}, rebuilt={}, binaryBuilds={}, textBuilds={}, rejectedBuilds={}, vfsInputs={}, providerInputs={}, documentInputs={}, textChars={}, generatedKeys={}, snapshotUs={}, prepareUs={}, contentCreateUs={}, mapUs={}",
-          query, operation, outcome, totalNs / 1_000L, stats.candidates, stats.matchedFiles,
-          stats.candidateNs / 1_000L, stats.consumerNs / 1_000L, (totalNs - stats.candidateNs) / 1_000L,
-          stats.snapshots, stats.queryCacheHits, stats.queryCacheStores, stats.queryCacheCandidates,
-          stats.wordTableHits, stats.wordTablePostings, stats.wordTableSortNs / 1_000L,
-          stats.cacheHits, stats.cacheMissing, stats.indexStale, stats.indexOnlyStale, stats.binaryIndexOnlyStale, stats.textIndexOnlyStale,
-          stats.fileStale, stats.contentStale, stats.inputStale, stats.cacheEvictions, stats.firstOldIndexStamp, stats.firstNewIndexStamp,
-          stats.rebuilt, stats.binaryBuilds, stats.textBuilds, stats.rejectedBuilds,
-          stats.vfsInputs, stats.providerInputs, stats.documentInputs, stats.textChars, stats.generatedKeys,
-          stats.snapshotNs / 1_000L, stats.prepareNs / 1_000L, stats.contentCreateNs / 1_000L, stats.mapNs / 1_000L,
-      )
-    }
-  }
-
-  private inline fun processMatched(stats: IdQueryStats?, action: () -> Boolean): Boolean {
-    if (stats == null) return action()
-    stats.matchedFiles++
-    val startedAt = System.nanoTime()
-    try {
-      return action()
-    } finally {
-      stats.consumerNs += System.nanoTime() - startedAt
+      summary.record(stats, System.nanoTime() - startedAt, outcome)
     }
   }
 
@@ -327,6 +421,7 @@ internal class LiveFileBasedIndex : FileBasedIndex() {
   fun unbind(project: Project) {
     projects.remove(project)
     idSnapshots.remove(project)
+    idWordCandidates.remove(project)
   }
 
   private fun projectFiles(project: Project?): List<Pair<Project, LiveProjectFiles>> =
@@ -340,117 +435,75 @@ internal class LiveFileBasedIndex : FileBasedIndex() {
     return files.containsActiveFile(file) && idInputFilter.acceptInput(IndexedFileImpl(file, project))
   }
 
-  private fun idSnapshot(project: Project, file: VirtualFile, stats: IdQueryStats? = null): IdSnapshot {
-    val startedAt = if (stats != null) System.nanoTime() else 0L
+  private fun idSnapshot(
+      project: Project,
+      file: VirtualFile,
+      stats: IdQueryStats? = null,
+      attributes: BasicFileAttributes? = null,
+  ): IdSnapshot {
     if (stats != null) stats.snapshots++
-    try {
-      val files = checkNotNull(projects[project]) { "Analysis project file set is not registered" }
-      val cache = checkNotNull(idSnapshots[project]) { "Analysis IdIndex cache is not registered" }
-      ProgressManager.checkCanceled()
-      val indexStamp = files.fileSetRevision
-      val fileStamp = file.modificationStamp
-      val input = IndexedFileImpl(file, project)
-      val fileType = input.fileType
-      // Active overlays use PSI/document text; disk files are indexed from disk.
-      val activePath = files.activePath(file)
-      val accepted = file.isValid && idInputFilter.acceptInput(input)
-      val provider = if (activePath != null && accepted && !fileType.isBinary) PsiManager.getInstance(project).findCachedViewProvider(file) else null
-      val document = if (activePath != null && accepted && !fileType.isBinary) FileDocumentManager.getInstance().getCachedDocument(file) else null
-      val textSource = when {
-        provider != null -> 1
-        document != null -> 2
-        else -> 0
-      }
-      val contentStamp = provider?.modificationStamp ?: document?.modificationStamp ?: fileStamp
-      val key = snapshotKey(files, file)
-      // Invalidate by real file attributes; independent of the VirtualFile implementation, `!/` members excluded.
-      val diskStamp = if (accepted && textSource == 0 && "!/" !in file.path) {
+    val files = checkNotNull(projects[project]) { "Analysis project file set is not registered" }
+    val cache = checkNotNull(idSnapshots[project]) { "Analysis IdIndex cache is not registered" }
+    ProgressManager.checkCanceled()
+    val indexStamp = files.fileSetRevision
+    val fileStamp = file.modificationStamp
+    val input = IndexedFileImpl(file, project)
+    val fileType = input.fileType
+    val activePath = files.activePath(file)
+    val accepted = file.isValid && idInputFilter.acceptInput(input)
+    if (stats != null) {
+      if (accepted) stats.acceptedInputs++ else stats.rejectedInputs++
+    }
+    val provider = if (activePath != null && accepted && !fileType.isBinary) PsiManager.getInstance(project).findCachedViewProvider(file) else null
+    val document = if (activePath != null && accepted && !fileType.isBinary) FileDocumentManager.getInstance().getCachedDocument(file) else null
+    val textSource = when {
+      provider != null -> 1
+      document != null -> 2
+      else -> 0
+    }
+    val contentStamp = provider?.modificationStamp ?: document?.modificationStamp ?: fileStamp
+    val key = snapshotKey(file, activePath)
+    val diskStamp = if (accepted && textSource == 0 && "!/" !in file.path) {
+      if (attributes != null) {
+        if (stats != null) stats.diskAttributeReuses++
+        DiskStamp(attributes.lastModifiedTime(), attributes.size(), attributes.fileKey())
+      } else {
+        if (stats != null) stats.diskAttributeReads++
         try {
-          val attributes = Files.readAttributes(Path.of(file.path), BasicFileAttributes::class.java)
-          DiskStamp(attributes.lastModifiedTime(), attributes.size(), attributes.fileKey())
+          val current = Files.readAttributes(Path.of(file.path), BasicFileAttributes::class.java)
+          DiskStamp(current.lastModifiedTime(), current.size(), current.fileKey())
         } catch (_: java.nio.file.NoSuchFileException) {
           null
         }
-      } else null
-      val previous = cache.get(key)
-      val sameInput = previous != null && previous.fileType == fileType && previous.accepted == accepted &&
-          previous.textSource == textSource && previous.diskStamp == diskStamp &&
-          (key !is ActiveKey || previous.activeFile?.get() === file)
-      if (stats != null) stats.prepareNs += System.nanoTime() - startedAt
-      if (previous != null && sameInput && previous.indexStamp == indexStamp &&
-          previous.fileStamp == fileStamp && previous.contentStamp == contentStamp) {
-        if (stats != null) stats.cacheHits++
-        return previous
       }
-      if (stats != null) {
-        if (previous == null) {
-          stats.cacheMissing++
-        } else {
-          if (previous.indexStamp != indexStamp) {
-            stats.indexStale++
-            if (sameInput && previous.fileStamp == fileStamp && previous.contentStamp == contentStamp) {
-              stats.indexOnlyStale++
-              if (accepted) {
-                if (input.fileType.isBinary) stats.binaryIndexOnlyStale++ else stats.textIndexOnlyStale++
-              }
-            }
-            if (stats.firstOldIndexStamp == -1L) {
-              stats.firstOldIndexStamp = previous.indexStamp
-              stats.firstNewIndexStamp = indexStamp
-            }
-          }
-          if (previous.fileStamp != fileStamp) stats.fileStale++
-          if (previous.contentStamp != contentStamp) stats.contentStale++
-          if (!sameInput) stats.inputStale++
-        }
-      }
-      val masks = if (accepted) {
-        val contentStartedAt = if (stats != null) System.nanoTime() else 0L
-        val text = provider?.contents ?: document?.immutableCharSequence
-        if (stats != null) {
-          if (text == null) stats.vfsInputs++
-          else {
-            stats.textChars += text.length.toLong()
-            if (provider != null) stats.providerInputs++ else stats.documentInputs++
-          }
-        }
-        val content = if (text == null) FileContentImpl.createByFile(file, project)
-        else FileContentImpl.createByText(file, text, project)
-        if (stats != null) stats.contentCreateNs += System.nanoTime() - contentStartedAt
-        val mapStartedAt = if (stats != null) System.nanoTime() else 0L
-        try {
-          idIndexer.map(content)
-        } finally {
-          if (stats != null) stats.mapNs += System.nanoTime() - mapStartedAt
-        }
-      } else emptyMap()
-      val snapshot = IdSnapshot(
-          indexStamp, fileStamp, contentStamp, fileType, accepted, textSource, diskStamp,
-          if (key is ActiveKey) WeakReference(file) else null, masks,
-      )
-      val evicted = cache.put(key, snapshot)
-      if (stats != null) {
-        stats.cacheEvictions += evicted
-        stats.rebuilt++
-        stats.generatedKeys += masks.size.toLong()
-        if (!accepted) stats.rejectedBuilds++
-        else if (input.fileType.isBinary) stats.binaryBuilds++ else stats.textBuilds++
-      }
-      return snapshot
-    } finally {
-      if (stats != null) stats.snapshotNs += System.nanoTime() - startedAt
+    } else null
+    val previous = cache.get(key)
+    val sameInput = previous != null && previous.fileType == fileType && previous.accepted == accepted &&
+        previous.textSource == textSource && previous.diskStamp == diskStamp &&
+        (key !is ActiveKey || previous.activeFile?.get() === file)
+    if (previous != null && sameInput && previous.indexStamp == indexStamp &&
+        previous.fileStamp == fileStamp && previous.contentStamp == contentStamp) {
+      if (stats != null) stats.cacheHits++
+      return previous
     }
-  }
-
-  private inline fun processCandidate(stats: IdQueryStats?, action: () -> Boolean): Boolean {
-    if (stats == null) return action()
-    stats.candidates++
-    val startedAt = System.nanoTime()
-    try {
-      return action()
-    } finally {
-      stats.candidateNs += System.nanoTime() - startedAt
+    val masks = if (accepted) {
+      val text = provider?.contents ?: document?.immutableCharSequence
+      val content = if (text == null) FileContentImpl.createByFile(file, project)
+      else FileContentImpl.createByText(file, text, project)
+      idIndexer.map(content)
+    } else emptyMap()
+    val snapshot = IdSnapshot(
+        indexStamp, fileStamp, contentStamp, fileType, accepted, textSource, diskStamp,
+        if (key is ActiveKey) WeakReference(file) else null, masks,
+    )
+    cache.put(key, snapshot)
+    if (stats != null) {
+      stats.rebuilt++
+      if (accepted) {
+        if (input.fileType.isBinary) stats.binaryBuilds++ else stats.textBuilds++
+      }
     }
+    return snapshot
   }
 
   private fun processProjectFiles(
@@ -459,58 +512,111 @@ internal class LiveFileBasedIndex : FileBasedIndex() {
       names: Set<String>? = null,
       inFile: VirtualFile? = null,
       stats: IdQueryStats? = null,
-      onScopeRejected: ((Project, VirtualFile) -> Unit)? = null,
-      processor: (Project, VirtualFile) -> Boolean,
+      onScopeRejected: ((Project, VirtualFile, BasicFileAttributes?) -> Unit)? = null,
+      processor: (Project, VirtualFile, BasicFileAttributes?) -> Boolean,
   ): Boolean {
     for ((owner, files) in projectFiles(project)) {
-      val processStats = if (stats != null && inFile == null) LiveProjectFiles.ProcessStats(timeFiles = true) else null
-      val fileSetRevision = if (stats != null) files.fileSetRevision else 0L
-      val mappingRevision = if (stats != null) files.fileMappingRevision else 0L
-      val candidateNsBefore = stats?.candidateNs ?: 0L
-      val startedAt = if (stats != null) System.nanoTime() else 0L
-      var outcome = "failed"
+      val processStats = if (stats != null && inFile == null) LiveProjectFiles.ProcessStats(sampleInterval = 64) else null
+      val startedAt = if (processStats != null) System.nanoTime() else 0L
       try {
         val completed = if (inFile != null) {
           ProgressManager.checkCanceled()
-          !files.contains(inFile, scope) || processCandidate(stats) { processor(owner, inFile) }
+          !files.contains(inFile, scope) || processor(owner, inFile, null)
         } else {
-          val fileProcessor = Processor<VirtualFile> { file ->
-            processCandidate(stats) { !file.isValid || processor(owner, file) }
-          }
-          if (processStats == null) {
-            if (onScopeRejected == null) files.process(scope, names, fileProcessor)
-            else files.processEnumerated(scope, fileProcessor) { onScopeRejected.invoke(owner, it) }
-          } else {
-            files.processWithStats(scope, fileProcessor, processStats, names) { onScopeRejected?.invoke(owner, it) }
-          }
+          files.processForIndex(
+              scope, names, processStats,
+              onScopeRejected?.let { reject -> { file, attributes -> reject(owner, file, attributes) } },
+          ) { file, attributes -> !file.isValid || processor(owner, file, attributes) }
         }
-        outcome = if (completed) "completed" else "stopped"
         if (!completed) return false
-      } catch (cancelled: CancellationException) {
-        outcome = "cancelled"
-        throw cancelled
       } finally {
-        if (stats != null) {
-          val totalNs = System.nanoTime() - startedAt
-          val candidateNs = stats.candidateNs - candidateNsBefore
-          KlsLogs.info(
-              "Java IdIndex files perf: query={}, project={}, singleFile={}, outcome={}, totalUs={}, candidateUs={}, enumerationUs={}, fileSetRevision={}, mappingRevision={}, endFileSetRevision={}, endMappingRevision={}, roots={}, rootSnapshotHits={}, rootSnapshotBuilds={}, rootSnapshotBuildUs={}, entriesSeen={}, duplicateEntries={}, activeOverrides={}, missingVirtualFiles={}, scopeRejected={}, activeScopeRejected={}, processed={}, javaSources={}, javaClasses={}, otherFiles={}, directories={}, virtualFileUs={}, scopeUs={}, archiveFileHits={}, virtualFileLookups={}, localVirtualFileUs={}, archiveVirtualFileUs={}, localVirtualFileLookups={}, localVirtualFileHits={}",
-              System.identityHashCode(stats), System.identityHashCode(owner), inFile != null, outcome,
-              totalNs / 1_000L, candidateNs / 1_000L, (totalNs - candidateNs) / 1_000L,
-              fileSetRevision, mappingRevision, files.fileSetRevision, files.fileMappingRevision,
-              processStats?.roots, processStats?.snapshotHits, processStats?.snapshotBuilds, processStats?.snapshotBuildUs,
-              processStats?.entriesSeen, processStats?.duplicateEntries, processStats?.activeOverrides,
-              processStats?.missingVirtualFiles, processStats?.scopeRejected, processStats?.activeScopeRejected,
-              processStats?.processed, processStats?.javaSources, processStats?.javaClasses, processStats?.otherFiles,
-              processStats?.directories, processStats?.virtualFileNs?.div(1_000L), processStats?.scopeNs?.div(1_000L),
-              processStats?.archiveFileHits, processStats?.virtualFileLookups,
-              processStats?.localVirtualFileNs?.div(1_000L), processStats?.archiveVirtualFileNs?.div(1_000L),
-              processStats?.localVirtualFileLookups, processStats?.localVirtualFileHits,
-          )
+        if (processStats != null && stats != null) {
+          stats.enumerations++
+          stats.entriesSeen += processStats.entriesSeen
+          stats.diskAttributeReads += processStats.diskAttributeReads
+          stats.rootSnapshotHits += processStats.snapshotHits
+          stats.rootSnapshotBuilds += processStats.snapshotBuilds
+          stats.enumerationNs += System.nanoTime() - startedAt
+          val accumulated = stats.enumeration
+          if (accumulated == null) stats.enumeration = processStats else accumulated.add(processStats)
         }
       }
     }
     return true
+  }
+
+  private fun prepareIdWordCandidates(
+      project: Project,
+      files: LiveProjectFiles,
+      fileSetRevision: Long,
+      mappingRevision: Long,
+      inputs: IdWordCandidateInputs,
+      stats: IdQueryStats?,
+  ): IdWordCandidateState? {
+    val snapshots = inputs.snapshots ?: run {
+      idWordCandidates.remove(project)
+      return null
+    }
+    val previous = idWordCandidates[project]?.takeIf {
+      it.fileSetRevision == fileSetRevision && it.mappingRevision == mappingRevision
+    }
+    val replacements = HashMap<VirtualFile, Map<IdIndexEntry, Int>>()
+    var changed = 0
+    if (previous != null) {
+      replacements.putAll(previous.replacements)
+      for ((file, snapshot) in snapshots) {
+        ProgressManager.checkCanceled()
+        if (previous.snapshots[file]?.masks !== snapshot.masks) {
+          replacements[file] = snapshot.masks
+          changed++
+        }
+      }
+      for (file in previous.snapshots.keys) {
+        ProgressManager.checkCanceled()
+        if (file !in snapshots) {
+          replacements[file] = emptyMap()
+          changed++
+        }
+      }
+    }
+    val next = if (previous != null && replacements.size <= 64 &&
+        replacements.values.sumOf { it.size.toLong() } <= 65_536L) {
+      if (stats != null) stats.wordTableReuses++
+      if (changed == 0) previous
+      else IdWordCandidateState(fileSetRevision, mappingRevision, snapshots, previous.candidates, replacements)
+    } else {
+      val builder = LiveIdWordCandidates.Builder()
+      for ((file, snapshot) in snapshots) {
+        ProgressManager.checkCanceled()
+        builder.add(file, snapshot.masks)
+      }
+      val table = builder.finish() ?: run {
+        idWordCandidates.remove(project)
+        return null
+      }
+      if (stats != null) {
+        stats.wordTableBuilds++
+        stats.wordTablePostings += table.postingCount
+      }
+      IdWordCandidateState(fileSetRevision, mappingRevision, snapshots, table)
+    }
+    ProgressManager.checkCanceled()
+    var published = false
+    projects.computeIfPresent(project) { _, current ->
+      if (current === files && files.fileSetRevision == fileSetRevision &&
+          files.fileMappingRevision == mappingRevision) {
+        idWordCandidates[project] = next
+        published = true
+      }
+      current
+    }
+    if (!published) return null
+    if (stats != null) {
+      stats.wordTableUpdatedFiles += changed
+      stats.wordTableSize = next.candidates.postingCount
+      stats.wordTableOverrides = next.replacements.size
+    }
+    return next
   }
 
   private fun processIdQueryFiles(
@@ -521,13 +627,18 @@ internal class LiveFileBasedIndex : FileBasedIndex() {
       processor: (Project, VirtualFile, Map<IdIndexEntry, Int>) -> Boolean,
   ): Boolean {
     val cache = idQueryCache.get()?.takeIf { keys.size <= 64 }
-        ?: return processProjectFiles(scope.project, scope, stats = stats) { project, file ->
-          processor(project, file, idSnapshot(project, file, stats).masks)
+        ?: return processProjectFiles(scope.project, scope, stats = stats) { project, file, attributes ->
+          processor(project, file, idSnapshot(project, file, stats, attributes).masks)
         }
     for ((project, files) in projectFiles(scope.project)) {
       ProgressManager.checkCanceled()
       val fileSetRevision = files.fileSetRevision
       val mappingRevision = files.fileMappingRevision
+      idWordCandidates[project]?.let { state ->
+        if (state.fileSetRevision != fileSetRevision || state.mappingRevision != mappingRevision) {
+          idWordCandidates.remove(project, state)
+        }
+      }
       val queryKeys = keys.associateWith {
         IdQueryKey(project, scope, it, fileSetRevision, mappingRevision)
       }
@@ -539,22 +650,15 @@ internal class LiveFileBasedIndex : FileBasedIndex() {
         LinkedHashSet<VirtualFile>().apply { cached.values.forEach { addAll(it.keys) } }
       } else null
       if (seed != null) {
-        if (stats != null) {
-          stats.queryCacheHits += cached.size
-          stats.queryCacheCandidates += seed.size
-        }
+        if (stats != null) stats.queryCacheHits += cached.size
         for (file in seed) {
           ProgressManager.checkCanceled()
-          if (!processCandidate(stats) {
-                if (!file.isValid || !scope.contains(file)) true
-                else {
-                  val masks = if (cached.size != keys.size) idSnapshot(project, file, stats).masks
-                  else HashMap<IdIndexEntry, Int>().apply {
-                    cached.forEach { (entry, candidates) -> candidates[file]?.let { put(entry, it) } }
-                  }
-                  processor(project, file, masks)
-                }
-              }) return false
+          if (!file.isValid || !scope.contains(file)) continue
+          val masks = if (cached.size != keys.size) idSnapshot(project, file, stats).masks
+          else HashMap<IdIndexEntry, Int>().apply {
+            cached.forEach { (entry, candidates) -> candidates[file]?.let { put(entry, it) } }
+          }
+          if (!processor(project, file, masks)) return false
         }
       } else {
         val existingBuild = cache.wordCandidateBuild
@@ -564,41 +668,43 @@ internal class LiveFileBasedIndex : FileBasedIndex() {
         }?.candidates
         if (wordCandidates != null) {
           val sortStartedAt = if (stats != null) System.nanoTime() else 0L
-          if (wordCandidates.sortIfNeeded() && stats != null) {
-            stats.wordTableSortNs = System.nanoTime() - sortStartedAt
+          if (wordCandidates.candidates.sortIfNeeded() && stats != null) {
+            stats.wordTableSortNs += System.nanoTime() - sortStartedAt
           }
           if (stats != null) stats.wordTableHits++
-          if (!wordCandidates.processAll(keys, scope) { file, masks ->
-                processCandidate(stats) { processor(project, file, masks) }
-              }) return false
+          if (!wordCandidates.processAll(keys, scope) { file, masks -> processor(project, file, masks) }) return false
           continue
         }
         val build = if (existingBuild == null && scope.project === project &&
             scope.isSearchInLibraries()) {
           IdWordCandidateBuild(project, fileSetRevision, mappingRevision).also { cache.wordCandidateBuild = it }
         } else null
-        val builder = build?.let { LiveIdWordCandidates.Builder() }
-        val rejectedSink: ((Project, VirtualFile) -> Unit)? = if (builder == null) null else { owner, file ->
-          builder.add(file, idSnapshot(owner, file, stats).masks)
+        val inputs = build?.let { IdWordCandidateInputs() }
+        val rejectedSink: ((Project, VirtualFile, BasicFileAttributes?) -> Unit)? = if (inputs == null) null else { owner, file, attributes ->
+          inputs.add(file, idSnapshot(owner, file, stats, attributes))
         }
         val collector = IdQueryCollector(keys)
-        val completed = processProjectFiles(project, scope, stats = stats, onScopeRejected = rejectedSink) { owner, file ->
-          val masks = idSnapshot(owner, file, stats).masks
-          builder?.add(file, masks)
-          collector.add(file, masks)
-          processor(owner, file, masks)
+        val completed = processProjectFiles(project, scope, stats = stats, onScopeRejected = rejectedSink) { owner, file, attributes ->
+          val snapshot = idSnapshot(owner, file, stats, attributes)
+          inputs?.add(file, snapshot)
+          collector.add(file, snapshot.masks)
+          processor(owner, file, snapshot.masks)
         }
         if (!completed) return false
         ProgressManager.checkCanceled()
         if (files.fileSetRevision == fileSetRevision && files.fileMappingRevision == mappingRevision) {
-          if (build != null) {
-            val table = builder?.finish()
-            build.candidates = table
-            if (stats != null) stats.wordTablePostings = table?.postingCount ?: 0
+          if (build != null && inputs != null) {
+            val updateStartedAt = if (stats != null) System.nanoTime() else 0L
+            try {
+              build.candidates = prepareIdWordCandidates(
+                  project, files, fileSetRevision, mappingRevision, inputs, stats,
+              )
+            } finally {
+              if (stats != null) stats.wordTableUpdateNs += System.nanoTime() - updateStartedAt
+            }
           }
           collector.candidates?.forEach { (entry, candidates) ->
             cache.put(queryKeys.getValue(entry), candidates)
-            if (stats != null) stats.queryCacheStores++
           }
         }
       }
@@ -650,9 +756,10 @@ internal class LiveFileBasedIndex : FileBasedIndex() {
       valueChecker: Condition<*>?,
       requireAllKeys: Boolean,
       stats: IdQueryStats? = null,
+      attributes: BasicFileAttributes? = null,
   ): Boolean {
     if (id == IdIndex.NAME) {
-      return matchesId(idSnapshot(project, file, stats).masks, keys, valueChecker, requireAllKeys)
+      return matchesId(idSnapshot(project, file, stats, attributes).masks, keys, valueChecker, requireAllKeys)
     }
     val actualKey = key(id, file) ?: return false
     return (!requireAllKeys || keys.size == 1) && actualKey in keys && acceptsValue(valueChecker, null)
@@ -671,19 +778,16 @@ internal class LiveFileBasedIndex : FileBasedIndex() {
     if (distinctKeys.isEmpty()) return true
     val names = if (id == FilenameIndex.NAME) distinctKeys.map { it as String }.toSet() else null
     val emitted = if (scope.project == null) HashSet<VirtualFile>() else null
-    return traceIdQuery(
-        id == IdIndex.NAME, if (requireAllKeys) "allKeys" else "anyKey", scope.project, scope,
-        { "index=$id keys=${distinctKeys.take(8)} keyCount=${distinctKeys.size} checker=${valueChecker?.javaClass?.name}" },
-    ) { stats ->
+    return traceIdQuery(id == IdIndex.NAME) { stats ->
       if (id == IdIndex.NAME) {
         processIdQueryFiles(scope, distinctKeys as Set<IdIndexEntry>, requireAllKeys, stats) { _, file, masks ->
           !matchesId(masks, distinctKeys, valueChecker, requireAllKeys) ||
-              (emitted != null && !emitted.add(file)) || processMatched(stats) { processor.process(file) }
+              (emitted != null && !emitted.add(file)) || processor.process(file)
         }
       } else {
-        processProjectFiles(scope.project, scope, names, stats = stats) { project, file ->
-          !matches(id, project, file, distinctKeys, valueChecker, requireAllKeys, stats) ||
-              (emitted != null && !emitted.add(file)) || processMatched(stats) { processor.process(file) }
+        processProjectFiles(scope.project, scope, names, stats = stats) { project, file, attributes ->
+          !matches(id, project, file, distinctKeys, valueChecker, requireAllKeys, stats, attributes) ||
+              (emitted != null && !emitted.add(file)) || processor.process(file)
         }
       }
     }
@@ -765,27 +869,24 @@ internal class LiveFileBasedIndex : FileBasedIndex() {
     requireNoIdFilter(idFilter)
     val names = if (indexId == FilenameIndex.NAME) setOf(dataKey as String) else null
     val emitted = if (filter.project == null) HashSet<Pair<VirtualFile, Any?>>() else null
-    return traceIdQuery(
-        indexId == IdIndex.NAME, "values", filter.project, filter,
-        { "index=$indexId key=$dataKey singleFile=${inFile != null}" },
-    ) { stats ->
+    return traceIdQuery(indexId == IdIndex.NAME) { stats ->
       if (indexId == IdIndex.NAME && inFile == null) {
         val entry = dataKey as IdIndexEntry
         processIdQueryFiles(filter, setOf(entry), true, stats) { _, file, masks ->
           if (!masks.containsKey(entry)) true
           else {
             val value = masks.getValue(entry)
-            (emitted != null && !emitted.add(file to value)) || processMatched(stats) { processor.process(file, value as V) }
+            (emitted != null && !emitted.add(file to value)) || processor.process(file, value as V)
           }
         }
       } else {
-        processProjectFiles(filter.project, filter, names, inFile, stats) { project, file ->
+        processProjectFiles(filter.project, filter, names, inFile, stats) { project, file, attributes ->
           if (indexId == IdIndex.NAME) {
-            val masks = idSnapshot(project, file, stats).masks
+            val masks = idSnapshot(project, file, stats, attributes).masks
             val entry = dataKey as IdIndexEntry
             if (!masks.containsKey(entry)) return@processProjectFiles true
             val value = masks[entry]
-            (emitted != null && !emitted.add(file to value)) || processMatched(stats) { processor.process(file, value as V) }
+            (emitted != null && !emitted.add(file to value)) || processor.process(file, value as V)
           } else {
             key(indexId, file) != dataKey || (emitted != null && !emitted.add(file to null)) || processor.process(file, null as V)
           }
@@ -816,22 +917,17 @@ internal class LiveFileBasedIndex : FileBasedIndex() {
     if (prepared.isEmpty() || prepared.any { it.second.isEmpty() }) return true
     val names = prepared.firstOrNull { it.first == FilenameIndex.NAME }?.second?.map { it as String }?.toSet()
     val emitted = if (filter.project == null) HashSet<VirtualFile>() else null
-    return traceIdQuery(
-        prepared.any { it.first == IdIndex.NAME }, "queries", filter.project, filter,
-        { prepared.take(8).joinToString { (id, keys, checker) ->
-          "index=$id keys=${keys.take(8)} keyCount=${keys.size} checker=${checker?.javaClass?.name}"
-        } },
-    ) { stats ->
+    return traceIdQuery(prepared.any { it.first == IdIndex.NAME }) { stats ->
       if (prepared.all { it.first == IdIndex.NAME }) {
         val keys = prepared.flatMapTo(LinkedHashSet()) { it.second as Set<IdIndexEntry> }
         processIdQueryFiles(filter, keys, true, stats) { _, file, masks ->
           val matched = prepared.all { (_, entries, checker) -> matchesId(masks, entries, checker, true) }
-          !matched || (emitted != null && !emitted.add(file)) || processMatched(stats) { processor.process(file) }
+          !matched || (emitted != null && !emitted.add(file)) || processor.process(file)
         }
       } else {
-        processProjectFiles(filter.project, filter, names, stats = stats) { project, file ->
-          val matched = prepared.all { (id, keys, checker) -> matches(id, project, file, keys, checker, true, stats) }
-          !matched || (emitted != null && !emitted.add(file)) || processMatched(stats) { processor.process(file) }
+        processProjectFiles(filter.project, filter, names, stats = stats) { project, file, attributes ->
+          val matched = prepared.all { (id, keys, checker) -> matches(id, project, file, keys, checker, true, stats, attributes) }
+          !matched || (emitted != null && !emitted.add(file)) || processor.process(file)
         }
       }
     }
@@ -861,9 +957,9 @@ internal class LiveFileBasedIndex : FileBasedIndex() {
   ): Boolean {
     requireSupported(indexId)
     val seen = HashSet<K>()
-    return traceIdQuery(indexId == IdIndex.NAME, "keys", project, scope, { "index=$indexId" }) { stats ->
-      processProjectFiles(project, scope, stats = stats) { owner, file ->
-        val keys = if (indexId == IdIndex.NAME) idSnapshot(owner, file, stats).masks.keys
+    return traceIdQuery(indexId == IdIndex.NAME) { stats ->
+      processProjectFiles(project, scope, stats = stats) { owner, file, attributes ->
+        val keys = if (indexId == IdIndex.NAME) idSnapshot(owner, file, stats, attributes).masks.keys
         else listOfNotNull(key(indexId, file))
         keys.all { value ->
           ProgressManager.checkCanceled()
@@ -896,13 +992,15 @@ internal class LiveFileBasedIndex : FileBasedIndex() {
   override fun requestReindex(file: VirtualFile) {
     for ((project, files) in projects) {
       files.invalidate()
-      idSnapshots[project]?.remove(snapshotKey(files, file))
+      idSnapshots[project]?.remove(snapshotKey(file, files.activePath(file)))
+      idWordCandidates.remove(project)
     }
   }
 
   override fun invalidateCaches() {
     projects.values.forEach { it.invalidate() }
     idSnapshots.values.forEach { it.clear() }
+    idWordCandidates.clear()
   }
 
   override fun <K, V> getFilesWithKey(

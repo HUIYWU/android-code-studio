@@ -127,14 +127,26 @@ internal class LiveJavaPsiProjectAccess(
     cancelChecker.abortIfCancelled()
     return AnalysisApiGuard.withAccess(cancelChecker) {
       if (!isCurrentDocument(requestPath, requestVersion, requestRevision)) return@withAccess null
-      candidates.forEach(environment.javaFiles::refresh)
       ApplicationManager.getApplication().runReadAction(Computable {
         environment.project.analysisRead {
           cancelChecker.abortIfCancelled()
           if (!isCurrentDocument(requestPath, requestVersion, requestRevision)) return@analysisRead null
+          if (candidates.any { path ->
+                environment.javaFiles.isAwaitingPublication(path) ||
+                    FileManager.getActiveDocumentSnapshot(path)?.let { snapshot ->
+                      environment.javaFiles.currentFile(path, snapshot.version, snapshot.revision) == null
+                    } == true
+              }) return@analysisRead null
           val files = object : JavaPsiFiles {
-            override fun file(path: Path): PsiJavaFile? =
-                environment.javaFiles.currentFile(path.normalize()) ?: diskFile(path.normalize())
+            override fun file(path: Path): PsiJavaFile? {
+              val normalized = path.normalize()
+              val snapshot = FileManager.getActiveDocumentSnapshot(normalized)
+              return if (snapshot != null) {
+                environment.javaFiles.currentFile(normalized, snapshot.version, snapshot.revision)
+              } else {
+                diskFile(normalized)
+              }
+            }
 
             override fun forEach(
                 include: (Path, String) -> Boolean,
@@ -162,6 +174,7 @@ internal class LiveJavaPsiProjectAccess(
   }
 
   private fun diskFile(path: Path): PsiJavaFile? {
+    if (environment.javaFiles.isAwaitingPublication(path)) return null
     val virtualFile = VirtualFileManager.getInstance().findFileByNioPath(path) ?: return null
     return PsiManager.getInstance(environment.project).findFile(virtualFile) as? PsiJavaFile
   }
@@ -195,7 +208,6 @@ internal class LiveJavaPsiProjectAccess(
     val revision = snapshot.revision
     return AnalysisApiGuard.withAccess(cancelChecker) {
       if (!isCurrentDocument(normalized, version, revision)) return@withAccess null
-      environment.javaFiles.refresh(normalized)
       ApplicationManager.getApplication().runReadAction(Computable {
         environment.project.analysisRead {
           cancelChecker.abortIfCancelled()

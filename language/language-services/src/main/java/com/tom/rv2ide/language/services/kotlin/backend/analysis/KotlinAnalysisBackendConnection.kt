@@ -37,6 +37,9 @@ import com.tom.rv2ide.projects.FileManager
 import java.net.URI
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.util.IdentityHashMap
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
@@ -73,6 +76,10 @@ class KotlinAnalysisBackendConnection internal constructor(
   private val interactiveRequestLock = Any()
   private val activeInteractiveRequests = AtomicInteger(0)
   private var runtime: KotlinAnalysisRuntime? = null
+  private val runtimeMutations = IdentityHashMap<KotlinAnalysisRuntime, MutableSet<ICancelChecker>>()
+  private val retiringRuntimes = java.util.Collections.newSetFromMap(
+      IdentityHashMap<KotlinAnalysisRuntime, Boolean>(),
+  )
   private var diagnosticsCallback: ((DiagnosticResult) -> Unit)? = null
   @Volatile private var initialized = false
   private var projectInputState: KotlinProjectInputSnapshotState? = null
@@ -110,37 +117,53 @@ class KotlinAnalysisBackendConnection internal constructor(
 
   override fun notifyFileCreated(path: Path) {
     val normalized = path.normalize()
-    executeOnAnalysisQueue(path = normalized, mutationPaths = setOf(normalized)) {
-      runtime?.onFileCreated(normalized)
-    }
+    enqueueFileMutation(normalized, setOf(normalized)) { it.onFileCreated(normalized) }
   }
 
   override fun notifyFileRemoved(path: Path) {
     val normalized = path.normalize()
-    executeOnAnalysisQueue(path = normalized, mutationPaths = setOf(normalized)) {
-      runtime?.onFileRemoved(normalized)
+    enqueueFileMutation(normalized, setOf(normalized), mutationRoots = setOf(normalized)) {
+      it.onFileRemoved(normalized)
     }
   }
 
   override fun notifyFileMoved(fromPath: Path, toPath: Path) {
     val from = fromPath.normalize()
     val to = toPath.normalize()
-    executeOnAnalysisQueue(path = to, mutationPaths = setOf(from, to)) {
-      runtime?.onFileMoved(from, to)
+    enqueueFileMutation(to, setOf(from, to), mutationRoots = setOf(from, to)) {
+      it.onFileMoved(from, to)
     }
   }
 
+  private fun enqueueFileMutation(
+      path: Path,
+      mutationPaths: Set<Path>,
+      mutationRoots: Set<Path> = emptySet(),
+      action: (KotlinAnalysisRuntime) -> Unit,
+  ) {
+    val requestGeneration = generation
+    requestScheduler.submit(
+        kind = AnalysisRequestKind.INDEXING,
+        path = path,
+        backendGeneration = requestGeneration,
+        cancelChecker = ICancelChecker.NOOP,
+        mutationPaths = mutationPaths,
+        mutationRoots = mutationRoots,
+        action = {
+          if (isReady && generation == requestGeneration) runtime?.let(action)
+        },
+    )
+  }
+
   override fun notifyFileChanges(changes: List<KotlinBackendFileChange>): Boolean {
+    if (changes.isEmpty() || changes.any {
+          it.kind != KotlinBackendFileChange.Kind.MODIFIED ||
+              it.path.fileName?.toString()?.endsWith(".kt") != true
+        }) return false
     val mutationPaths = changes.map { it.path.normalize() }.toSet()
     return executeOnAnalysisQueue(mutationPaths = mutationPaths) {
         val provider = projectInputClasspathProvider
-        if (changes.isEmpty() || provider == null || !isReady || runtime == null) {
-          return@executeOnAnalysisQueue false
-        }
-        if (changes.any {
-              it.kind != KotlinBackendFileChange.Kind.MODIFIED ||
-                  it.path.fileName?.toString()?.endsWith(".kt") != true
-            }) {
+        if (provider == null || !isReady || runtime == null) {
           return@executeOnAnalysisQueue false
         }
         val workspace = provider.workspace ?: return@executeOnAnalysisQueue false
@@ -210,7 +233,6 @@ class KotlinAnalysisBackendConnection internal constructor(
         val oldRuntime = runtime
         val oldGeneration = generation
         requestScheduler.cancelRequests(AnalysisRequestKind.DIAGNOSTICS, oldGeneration)
-        requestScheduler.cancelPendingRequests(AnalysisRequestKind.INDEXING, oldGeneration)
         val targetGeneration = oldGeneration + 1L
         val newRuntime =
             createRuntime(classpathProvider, targetGeneration, freshEnvironment = true)
@@ -223,13 +245,14 @@ class KotlinAnalysisBackendConnection internal constructor(
           return@executeOnAnalysisQueue false
         }
 
+        requestScheduler.cancelPendingRequests(AnalysisRequestKind.INDEXING, oldGeneration)
         runtime = newRuntime
         initialized = wasInitialized
         projectInputClasspathProvider = classpathProvider
         generationCounter.incrementAndGet()
         recordProjectInput(classpathProvider)
         stateRef.set(KotlinBackendState.READY)
-        closeRuntime(oldRuntime)
+        retireRuntime(oldRuntime)
         if (initialized) {
           rescheduleActiveDocuments()
         }
@@ -267,29 +290,141 @@ class KotlinAnalysisBackendConnection internal constructor(
   }
 
   override fun sendNotification(method: String, params: JsonObject) {
-    executeOnAnalysisQueue(mutationPaths = notificationMutationPaths(method, params)) {
-      if (isReady) handleNotification(method, params)
-    }
+    enqueueNotification(method, params, requireReady = false)
   }
 
   override fun sendNotificationAsync(method: String, params: JsonObject) {
+    enqueueNotification(method, params, requireReady = false)
+  }
+
+  override fun sendNotificationOrThrow(method: String, params: JsonObject) {
+    enqueueNotification(method, params, requireReady = true)
+  }
+
+  private fun enqueueNotification(method: String, params: JsonObject, requireReady: Boolean) {
+    if (enqueueJavaDocumentNotification(method, params, requireReady)) return
+    if (requireReady) check(isReady) { "Kotlin Analysis API backend is not ready" }
+    if (!isReady) return
+    val requestGeneration = generation
+    val capturedParams = params.deepCopy()
     requestScheduler.submit(
         kind = AnalysisRequestKind.INDEXING,
+        backendGeneration = requestGeneration,
         cancelChecker = ICancelChecker.NOOP,
-        mutationPaths = notificationMutationPaths(method, params),
+        mutationPaths = notificationMutationPaths(method, capturedParams),
         action = {
-          if (isReady) handleNotification(method, params)
+          if (isReady && generation == requestGeneration) handleNotification(method, capturedParams)
         },
     )
   }
 
-  override fun sendNotificationOrThrow(method: String, params: JsonObject) {
-    val handled = executeOnAnalysisQueue(mutationPaths = notificationMutationPaths(method, params)) {
-      if (!isReady) return@executeOnAnalysisQueue false
-      handleNotification(method, params)
-      true
+  private fun enqueueJavaDocumentNotification(
+      method: String,
+      params: JsonObject,
+      requireReady: Boolean,
+  ): Boolean {
+    val kind = when (method) {
+      "textDocument/didOpen" -> JavaDocumentEvent.Kind.OPEN
+      "textDocument/didChange" -> JavaDocumentEvent.Kind.CHANGE
+      "textDocument/didSave" -> JavaDocumentEvent.Kind.SAVE
+      "textDocument/didClose" -> JavaDocumentEvent.Kind.CLOSE
+      else -> return false
     }
-    check(handled == true) { "Kotlin Analysis API backend is not ready" }
+    val path = extractFilePath(params)?.normalize() ?: return false
+    if (!path.toString().endsWith(".java")) return false
+    if (requireReady) check(isReady) { "Kotlin Analysis API backend is not ready" }
+    if (!isReady) return true
+    val event = JavaDocumentEvent(kind, path, FileManager.getActiveDocumentSnapshot(path))
+    val requestGeneration = generation
+    requestScheduler.submitDeferred(
+        kind = AnalysisRequestKind.INDEXING,
+        path = path,
+        backendGeneration = requestGeneration,
+        documentVersion = event.snapshot?.version,
+        documentRevision = event.snapshot?.revision,
+        cancelChecker = ICancelChecker.NOOP,
+        mutationPaths = setOf(path),
+        action = { cancelChecker ->
+          val currentRuntime = runtime
+          if (!isReady || generation != requestGeneration || currentRuntime == null) {
+            CompletableFuture.completedFuture(Unit)
+          } else {
+            dispatchJavaDocumentEvent(currentRuntime, requestGeneration, event, cancelChecker)
+          }
+        },
+    )
+    return true
+  }
+
+  private fun dispatchJavaDocumentEvent(
+      target: KotlinAnalysisRuntime,
+      requestGeneration: Long,
+      event: JavaDocumentEvent,
+      cancelChecker: ICancelChecker,
+  ): CompletionStage<Unit> {
+    val finished = CompletableFuture<Unit>()
+    runtimeMutations.getOrPut(target) { linkedSetOf() }.add(cancelChecker)
+    val stage = try {
+      target.onJavaDocumentEvent(event, cancelChecker)
+    } catch (error: Throwable) {
+      finishJavaDocumentEvent(target, requestGeneration, event, cancelChecker, finished, error)
+      return finished
+    }
+    stage.whenComplete { _, error ->
+      requestScheduler.submitCompletion {
+        finishJavaDocumentEvent(target, requestGeneration, event, cancelChecker, finished, error)
+      }
+    }
+    return finished
+  }
+
+  private fun finishJavaDocumentEvent(
+      target: KotlinAnalysisRuntime,
+      requestGeneration: Long,
+      event: JavaDocumentEvent,
+      cancelChecker: ICancelChecker,
+      finished: CompletableFuture<Unit>,
+      error: Throwable?,
+  ) {
+    val current = isReady && generation == requestGeneration && runtime === target
+    try {
+      if (error != null) throw error
+      if (current && !cancelChecker.isCancelled()) rescheduleActiveDocuments()
+      finished.complete(Unit)
+    } catch (failure: Throwable) {
+      if (current && !cancelChecker.isCancelled()) {
+        stateRef.set(KotlinBackendState.FAILED)
+        initialized = false
+        runtime = null
+        requestScheduler.cancelPendingRequests(AnalysisRequestKind.INDEXING, requestGeneration)
+        retireRuntime(target)
+        KlsLogs.warn("Analysis API Java document notification failed: kind={}, path={}", event.kind, event.path, failure)
+      }
+      finished.completeExceptionally(analysisExceptionToPropagate(failure, cancelChecker) ?: failure)
+    } finally {
+      val mutations = checkNotNull(runtimeMutations[target])
+      check(mutations.remove(cancelChecker))
+      if (mutations.isEmpty()) {
+        runtimeMutations.remove(target)
+        if (retiringRuntimes.remove(target)) closeRuntime(target)
+      }
+      closeSchedulerIfIdle()
+    }
+  }
+
+  private fun retireRuntime(target: KotlinAnalysisRuntime?) {
+    if (target == null) return
+    val mutations = runtimeMutations[target]
+    if (mutations == null) {
+      closeRuntime(target)
+    } else {
+      retiringRuntimes.add(target)
+      mutations.forEach { it.cancel() }
+    }
+  }
+
+  private fun closeSchedulerIfIdle() {
+    if (state == KotlinBackendState.CLOSED && runtimeMutations.isEmpty()) requestScheduler.close()
   }
 
   private fun handleNotification(method: String, params: JsonObject) {
@@ -467,9 +602,9 @@ class KotlinAnalysisBackendConnection internal constructor(
       val activeRuntime = runtime
       runtime = null
       diagnosticsCallback = null
-      closeRuntime(activeRuntime)
+      retireRuntime(activeRuntime)
+      closeSchedulerIfIdle()
     }
-    requestScheduler.close()
   }
 
 internal suspend fun complete(
@@ -588,6 +723,10 @@ internal suspend fun signatureHelp(
     var candidate: KotlinAnalysisRuntime? = null
     return try {
       candidate = runtimeFactory.create(provider, freshEnvironment)
+      candidate.configureCompletionScheduler { action ->
+        requestScheduler.submitCompletion(action)
+        Unit
+      }
       candidate.configureIndexingScheduler { path, action ->
         val normalizedPath = path.normalize()
         if (isReady && generation == backendGeneration) {

@@ -7,7 +7,8 @@ import com.github.javaparser.ast.body.EnumDeclaration
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.binary.JvmClassEntry
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.binary.JvmClassKind
 import com.tom.rv2ide.language.services.kotlin.logging.KlsLogs
-import com.tom.rv2ide.projects.FileManager
+import com.tom.rv2ide.projects.models.ActiveDocumentSnapshot
+import java.nio.charset.Charset
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -24,18 +25,12 @@ internal class JavaSourceIndex(
 
   private val tables = HashMap<String, ModuleTable?>()
   private val locks = HashMap<String, Any>()
+  private val overlays = HashMap<Path, List<JvmClassEntry>>()
 
   // Guarded by [tables]. Incremented whenever a build that started earlier may have read stale
   // inputs, so its result must not be published.
   private var generation = 0L
 
-  /**
-   * Drops every cached module table so the next query re-walks the source roots.
-   *
-   * A table is only produced by a full disk walk, so a Java file created, removed or moved after
-   * the first query stays invisible until this is called. Callers own the decision of when the
-   * path set changed; [refreshFile] handles content changes of a file the table already lists.
-   */
   fun invalidate() {
     synchronized(tables) {
       generation++
@@ -43,39 +38,57 @@ internal class JavaSourceIndex(
     }
   }
 
-  /**
-   * Re-parses one Java file inside every cached module table that already lists it.
-   *
-   * The parse reads the FileManager snapshot, so an active document contributes its unsaved text
-   * and closing it falls back to disk. Saves and document events are frequent, so this keeps the
-   * rest of the table instead of forcing a full walk and parse of the module. A file that no cached
-   * table lists needs no action: the next build reads its current content. An unreadable or
-   * unparsable revision keeps the previously published entries, so a syntactically incomplete
-   * editor state does not make unrelated types disappear.
-   */
-  fun refreshFile(path: Path) {
+  class Update internal constructor(
+      internal val path: Path,
+      internal val entries: List<JvmClassEntry>?,
+      internal val overlay: Boolean,
+  )
+
+  fun prepareDocument(snapshot: ActiveDocumentSnapshot): Update =
+      Update(snapshot.file.normalize(), parseEntries(snapshot.content), overlay = true)
+
+  fun prepareClose(path: Path): Update {
     val normalized = path.normalize()
+    return Update(normalized, readDiskEntries(normalized), overlay = false)
+  }
+
+  fun publishDocument(snapshot: ActiveDocumentSnapshot) = publish(prepareDocument(snapshot))
+
+  fun publish(update: Update) {
     synchronized(tables) {
-      val affected =
-          tables.entries
-              .filter { (_, table) -> table?.let { normalized in it.files } == true }
-              .map { it.key }
-      if (affected.isEmpty()) return
-      val entries = parseFileEntries(normalized)
-      if (entries == null) {
-        // An intermediate edit can be unparsable; keep the last usable types instead of dropping
-        // them, and leave the published table (and its generation) untouched.
-        KlsLogs.debug("Java source index: keeping cached types for unparsable file {}", normalized)
-        return
+      val path = update.path
+      if (update.overlay) {
+        val entries = update.entries ?: overlays[path]
+            ?: tables.values.firstNotNullOfOrNull { it?.entriesByFile?.get(path) }
+            ?: emptyList()
+        overlays[path] = entries
+        publishFile(path, entries)
+      } else {
+        overlays.remove(path)
+        val entries = update.entries
+        if (entries != null) publishFile(path, entries)
+        else tables.entries.removeAll { it.value?.entriesByFile?.containsKey(path) == true }
       }
-      for (modulePath in affected) {
-        val table = tables[modulePath] ?: continue
-        val entriesByFile = LinkedHashMap(table.entriesByFile)
-        entriesByFile[normalized] = entries
-        tables[modulePath] = assembleTable(entriesByFile, table.files)
-      }
-      // A build that started before this refresh must not republish the content it read.
       generation++
+    }
+  }
+
+  fun removeUnder(root: Path) {
+    val normalized = root.normalize()
+    synchronized(tables) {
+      overlays.keys.removeAll { it == normalized || it.startsWith(normalized) }
+      generation++
+      tables.clear()
+    }
+  }
+
+  private fun publishFile(path: Path, entries: List<JvmClassEntry>) {
+    tables.entries.forEach { module ->
+      val table = module.value ?: return@forEach
+      if (path !in table.entriesByFile || table.entriesByFile[path] == entries) return@forEach
+      val entriesByFile = LinkedHashMap(table.entriesByFile)
+      entriesByFile[path] = entries
+      module.setValue(assembleTable(entriesByFile, table.files))
     }
   }
 
@@ -117,6 +130,7 @@ internal class JavaSourceIndex(
       generation++
       tables.clear()
       locks.clear()
+      overlays.clear()
     }
   }
 
@@ -137,8 +151,6 @@ internal class JavaSourceIndex(
             KlsLogs.warn("Java source index: unable to index module {}", modulePath, it)
           }.getOrNull()
       synchronized(tables) {
-        // A build that raced with invalidate() must not republish the path set it walked, nor
-        // answer this request with it. The next query rebuilds against the current roots.
         if (generation != generationAtBuild) return null
         tables[modulePath] = built
       }
@@ -165,7 +177,8 @@ internal class JavaSourceIndex(
     }
     val entriesByFile = LinkedHashMap<Path, List<JvmClassEntry>>()
     for (file in files) {
-      entriesByFile[file] = parseFileEntries(file).orEmpty()
+      val overlay = synchronized(tables) { overlays[file] }
+      entriesByFile[file] = overlay ?: readDiskEntries(file).orEmpty()
     }
     val table = assembleTable(entriesByFile, files.toList())
     KlsLogs.info(
@@ -178,9 +191,14 @@ internal class JavaSourceIndex(
     return table
   }
 
-  private fun parseFileEntries(file: Path): List<JvmClassEntry>? {
-    val text =
-        runCatching { FileManager.getDocumentContents(file) }.getOrNull() ?: return null
+  private fun readDiskEntries(file: Path): List<JvmClassEntry>? {
+    val text = runCatching {
+      Files.newBufferedReader(file, Charset.defaultCharset()).use { it.readText() }
+    }.getOrNull() ?: return null
+    return parseEntries(text)
+  }
+
+  private fun parseEntries(text: String): List<JvmClassEntry>? {
     val unit = runCatching { StaticJavaParser.parse(text) }.getOrNull() ?: return null
     val packageName = unit.packageDeclaration.map { it.nameAsString }.orElse("")
     return unit.types.mapNotNull { type ->

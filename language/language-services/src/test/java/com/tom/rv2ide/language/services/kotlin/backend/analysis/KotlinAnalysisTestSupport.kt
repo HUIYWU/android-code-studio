@@ -1,5 +1,6 @@
 package com.tom.rv2ide.language.services.kotlin.backend.analysis
 
+import android.os.Looper
 import com.google.gson.JsonObject
 import com.tom.rv2ide.app.BaseApplication
 import com.tom.rv2ide.common.logging.IdeLogConfig
@@ -18,8 +19,13 @@ import java.io.File
 import java.nio.file.Path
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
+import org.robolectric.Shadows.shadowOf
 
 internal object KotlinAnalysisTestSupport {
 
@@ -45,6 +51,8 @@ internal object KotlinAnalysisTestSupport {
             analysisApiJar(),
             observer,
         )
+    val completionExecutor = Executors.newSingleThreadExecutor()
+    runtime.configureCompletionScheduler { action -> completionExecutor.execute(action) }
     try {
       val started = runtime.start()
       assertTrue(
@@ -53,13 +61,43 @@ internal object KotlinAnalysisTestSupport {
       )
       action(runtime)
     } finally {
-      runtime.close()
+      try {
+        runtime.close()
+      } finally {
+        completionExecutor.shutdownNow()
+      }
     }
+  }
+
+  fun javaDocumentEvent(
+      runtime: KotlinAnalysisRuntime,
+      path: Path,
+      kind: JavaDocumentEvent.Kind = JavaDocumentEvent.Kind.OPEN,
+  ) {
+    val event = JavaDocumentEvent(kind, path, FileManager.getActiveDocumentSnapshot(path))
+    awaitStage(runAnalysis { runtime.onJavaDocumentEvent(event, ICancelChecker.NOOP) })
+  }
+
+  fun <T> awaitStage(stage: CompletionStage<T>): T {
+    val future = stage.toCompletableFuture()
+    if (Looper.myLooper() !== Looper.getMainLooper()) return future.get(60L, TimeUnit.SECONDS)
+    val finished = CountDownLatch(1)
+    future.whenComplete { _, _ -> finished.countDown() }
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60L)
+    while (finished.count > 0L && System.nanoTime() < deadline) {
+      shadowOf(Looper.getMainLooper()).idle()
+      finished.await(5L, TimeUnit.MILLISECONDS)
+    }
+    assertTrue("Analysis stage did not finish", future.isDone)
+    return future.get()
   }
 
   fun <T> runAnalysis(action: () -> T): T = CompletableFuture.supplyAsync(action).join()
 
   fun <T> runSuspend(action: suspend () -> T): T = runBlocking { action() }
+
+  fun <T> runSuspendWithEdt(action: suspend () -> T): T =
+      awaitStage(CompletableFuture.supplyAsync { runBlocking { action() } })
 
   fun fixturePath(relative: String): Path =
       FileProvider.kotlinAnalysisProjectRoot().resolve(relative).normalize()

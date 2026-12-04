@@ -15,7 +15,16 @@ import com.tom.rv2ide.lsp.models.ReferenceRole
 import com.tom.rv2ide.language.services.interop.JavaPsiInterop
 import com.tom.rv2ide.language.services.interop.KotlinSourceResolver
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.environment.LiveAnalysisEnvironment
+import com.tom.rv2ide.language.services.kotlin.backend.analysis.environment.LiveJavaPsiProjectAccess
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.environment.analysisRead
+import com.tom.rv2ide.language.services.kotlin.backend.analysis.services.LiveJavaFileDocumentManager
+import com.tom.rv2ide.language.services.kotlin.backend.analysis.services.onJavaDocumentEdt
+import com.tom.rv2ide.projects.FileManager
+import org.jetbrains.kotlin.com.intellij.openapi.fileEditor.FileDocumentManager
+import org.jetbrains.kotlin.com.intellij.psi.PsiDocumentManager
+import org.jetbrains.kotlin.com.intellij.psi.impl.PsiDocumentManagerBase
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertNotSame
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.scheduler.AnalysisApiGuard
 import org.jetbrains.kotlin.com.intellij.ide.highlighter.JavaFileType
 import org.jetbrains.kotlin.com.intellij.openapi.application.ApplicationManager
@@ -25,6 +34,7 @@ import org.jetbrains.kotlin.com.intellij.psi.PsiFileFactory
 import org.jetbrains.kotlin.com.intellij.psi.PsiJavaFile
 import org.jetbrains.kotlin.com.intellij.psi.PsiMethodCallExpression
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+import org.jetbrains.kotlin.com.intellij.psi.util.PsiModificationTracker
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -86,7 +96,7 @@ class JavaPsiInteropCapabilityTest {
       try {
         openDocument(path, content, version = 1, revision = 81L)
         KotlinAnalysisTestSupport.withRuntime(workspace) { runtime ->
-          KotlinAnalysisTestSupport.runAnalysis { runtime.onFileOpened(path) }
+          KotlinAnalysisTestSupport.javaDocumentEvent(runtime, path)
           fun expand(
               start: Int,
               end: Int,
@@ -239,9 +249,9 @@ class JavaPsiInteropCapabilityTest {
           KotlinAnalysisTestSupport.runAnalysis {
             runtime.onFileCreated(declarationPath)
             runtime.onFileCreated(callerPath)
-            runtime.onFileOpened(declarationPath)
-            runtime.onFileOpened(callerPath)
           }
+          KotlinAnalysisTestSupport.javaDocumentEvent(runtime, declarationPath)
+          KotlinAnalysisTestSupport.javaDocumentEvent(runtime, callerPath)
           fun references(
               path: java.nio.file.Path,
               content: String,
@@ -313,10 +323,8 @@ class JavaPsiInteropCapabilityTest {
       openDocument(path, content, version = 2, revision = 111L)
       try {
         KotlinAnalysisTestSupport.withRuntime(workspace) { runtime ->
-          KotlinAnalysisTestSupport.runAnalysis {
-            runtime.onFileCreated(path)
-            runtime.onFileOpened(path)
-          }
+          KotlinAnalysisTestSupport.runAnalysis { runtime.onFileCreated(path) }
+          KotlinAnalysisTestSupport.javaDocumentEvent(runtime, path)
           val offset = content.indexOf("value(String")
           val params = DefinitionParams(
               path,
@@ -364,10 +372,8 @@ class JavaPsiInteropCapabilityTest {
         openDocument(javaPath, javaContent, version = 1, revision = 121L)
         openDocument(kotlinPath, kotlinContent, version = 1, revision = 122L)
         KotlinAnalysisTestSupport.withRuntime(workspace) { runtime ->
-          KotlinAnalysisTestSupport.runAnalysis {
-            runtime.onFileOpened(javaPath)
-            runtime.onFileOpened(kotlinPath)
-          }
+          KotlinAnalysisTestSupport.javaDocumentEvent(runtime, javaPath)
+          KotlinAnalysisTestSupport.runAnalysis { runtime.onFileOpened(kotlinPath) }
           val javaCall = """
               package com.tom.rv2ide.testing.kotlinfixture.app;
               class KotlinHoverCaller {
@@ -376,10 +382,8 @@ class JavaPsiInteropCapabilityTest {
           """.trimIndent()
           Files.write(callerPath, javaCall.toByteArray(Charsets.UTF_8))
           openDocument(callerPath, javaCall, version = 1, revision = 123L)
-          KotlinAnalysisTestSupport.runAnalysis {
-            runtime.onFileCreated(callerPath)
-            runtime.onFileOpened(callerPath)
-          }
+          KotlinAnalysisTestSupport.runAnalysis { runtime.onFileCreated(callerPath) }
+          KotlinAnalysisTestSupport.javaDocumentEvent(runtime, callerPath)
           val hover = requireNotNull(
               KotlinAnalysisTestSupport.runAnalysis {
                 JavaHoverProvider(ICancelChecker.NOOP).hover(
@@ -432,7 +436,7 @@ class JavaPsiInteropCapabilityTest {
         assertTrue(backend.startBackend(KotlinProjectClasspathProvider(workspace)))
         backend.initialize(com.google.gson.JsonObject()) { assertTrue(it != null) }
         documents.resyncActiveDocuments()
-        val target = KotlinAnalysisTestSupport.runSuspend {
+        val target = KotlinAnalysisTestSupport.runSuspendWithEdt {
           backend.findDefinition(KotlinAnalysisTestSupport.request(kotlinPath, caller, "unsavedValue")) { true }
         }
         assertEquals(javaPath, requireNotNull(target).locations.single().file)
@@ -443,27 +447,27 @@ class JavaPsiInteropCapabilityTest {
         val changedJava = active.replace("unsavedValue", "changedValue")
         changeDocument(javaPath, active, changedJava, version = 2, revision = 23L)
         documents.syncActiveDocument(javaPath)
-        val stale = KotlinAnalysisTestSupport.runSuspend {
+        val stale = KotlinAnalysisTestSupport.runSuspendWithEdt {
           backend.findDefinition(KotlinAnalysisTestSupport.request(kotlinPath, caller, "unsavedValue")) { true }
         }
         assertTrue(stale == null || stale.locations.isEmpty())
         val changedCaller = caller.replace("unsavedValue", "changedValue")
         changeDocument(kotlinPath, caller, changedCaller, version = 2, revision = 24L)
         documents.syncActiveDocument(kotlinPath)
-        val changedTarget = KotlinAnalysisTestSupport.runSuspend {
+        val changedTarget = KotlinAnalysisTestSupport.runSuspendWithEdt {
           backend.findDefinition(KotlinAnalysisTestSupport.request(kotlinPath, changedCaller, "changedValue")) { true }
         }
         assertEquals(javaPath, requireNotNull(changedTarget).locations.single().file)
         closeDocument(javaPath)
         documents.closeDocument(javaPath)
-        val closedTarget = KotlinAnalysisTestSupport.runSuspend {
+        val closedTarget = KotlinAnalysisTestSupport.runSuspendWithEdt {
           backend.findDefinition(KotlinAnalysisTestSupport.request(kotlinPath, changedCaller, "changedValue")) { true }
         }
         assertTrue(closedTarget == null || closedTarget.locations.isEmpty())
         val diskCaller = caller.replace("unsavedValue", "value")
         changeDocument(kotlinPath, changedCaller, diskCaller, version = 3, revision = 25L)
         documents.syncActiveDocument(kotlinPath)
-        val restored = KotlinAnalysisTestSupport.runSuspend {
+        val restored = KotlinAnalysisTestSupport.runSuspendWithEdt {
           backend.findDefinition(KotlinAnalysisTestSupport.request(kotlinPath, diskCaller, "value")) { true }
         }
         assertEquals(javaPath, requireNotNull(restored).locations.single().file)
@@ -471,6 +475,302 @@ class JavaPsiInteropCapabilityTest {
       } finally {
         documents.clear()
         backend.close()
+      }
+    }
+  }
+
+  @Test
+  fun javaDocumentEventsKeepOverlayIdentityAndReleaseClosedAndRemovedBindings() {
+    KotlinAnalysisTestSupport.withWorkspace {
+      val path = KotlinAnalysisTestSupport.fixturePath(
+          "app/src/main/java/com/tom/rv2ide/testing/kotlinfixture/app/JavaInterop.java",
+      )
+      val disk = String(Files.readAllBytes(path), Charsets.UTF_8)
+      val active = disk.replace("class JavaInterop", "class SessionInterop")
+      val changed = active.replace("class SessionInterop", "class RenamedSessionInterop")
+      val callerPath = path.resolveSibling("ClosePublicationCaller.java")
+      val callerText = "package com.tom.rv2ide.testing.kotlinfixture.app; class ClosePublicationCaller {}"
+      Files.write(callerPath, callerText.toByteArray(Charsets.UTF_8))
+      openDocument(callerPath, callerText, version = 1, revision = 136L)
+      openDocument(path, active, version = 1, revision = 131L)
+      try {
+        KotlinAnalysisTestSupport.withRuntime(workspace) { runtime ->
+          val lease = SharedAnalysisWorkspaceOwner.acquire(
+              KotlinProjectClasspathProvider(workspace), KotlinAnalysisTestSupport.analysisApiJar(), fresh = false,
+          )
+          try {
+            val environment = requireNotNull(lease.environment)
+            val access = LiveJavaPsiProjectAccess(environment)
+            val documents = FileDocumentManager.getInstance() as LiveJavaFileDocumentManager
+            val manager = PsiDocumentManager.getInstance(environment.project) as PsiDocumentManagerBase
+            fun current(version: Int, revision: Long) = KotlinAnalysisTestSupport.runAnalysis {
+              access.withCurrentJavaFile(path, version, revision, ICancelChecker.NOOP) { it }
+            }
+            fun publishEvent(
+                kind: JavaDocumentEvent.Kind = JavaDocumentEvent.Kind.OPEN,
+                event: JavaDocumentEvent = JavaDocumentEvent(kind, path, FileManager.getActiveDocumentSnapshot(path)),
+                beforePublication: () -> Unit = {},
+            ) {
+              val scheduled = java.util.concurrent.CompletableFuture<() -> Unit>()
+              runtime.configureCompletionScheduler { action -> check(scheduled.complete(action)) }
+              val stage = KotlinAnalysisTestSupport.runAnalysis {
+                runtime.onJavaDocumentEvent(event, ICancelChecker.NOOP)
+              }
+              val publication = KotlinAnalysisTestSupport.awaitStage(scheduled)
+              try {
+                assertFalse("the runtime stage must wait for host publication", stage.toCompletableFuture().isDone)
+                beforePublication()
+              } finally {
+                KotlinAnalysisTestSupport.runAnalysis { publication() }
+              }
+              KotlinAnalysisTestSupport.awaitStage(stage)
+            }
+            fun verifySourceIndex(expected: String, missing: String) {
+              val names = environment.javaSourceIndex.classesInPackage(
+                  ":app", "com.tom.rv2ide.testing.kotlinfixture.app",
+              ).map { it.simpleName }
+              assertTrue(expected in names)
+              assertFalse(missing in names)
+            }
+            fun verifyClasses(expected: String, missing: String) = KotlinAnalysisTestSupport.runAnalysis {
+              verifySourceIndex(expected, missing)
+              AnalysisApiGuard.withAccess(ICancelChecker.NOOP) {
+                ApplicationManager.getApplication().runReadAction(Computable {
+                  environment.project.analysisRead {
+                    val prefix = "com.tom.rv2ide.testing.kotlinfixture.app"
+                    val scope = GlobalSearchScope.allScope(environment.project)
+                    assertTrue(environment.javaFiles.findClass("$prefix.$expected", scope) != null)
+                    assertNull(environment.javaFiles.findClass("$prefix.$missing", scope))
+                    val names = environment.javaFiles.knownClassNamesInPackage(FqName(prefix))
+                    assertTrue(expected in names)
+                    assertFalse(missing in names)
+                  }
+                })
+              }
+            }
+            KotlinAnalysisTestSupport.javaDocumentEvent(runtime, callerPath)
+            fun crossFile(includeTarget: Boolean = true) = access.withJavaSourceFiles(
+                callerPath, 1, 136L, if (includeTarget) listOf(path) else emptyList(), ICancelChecker.NOOP,
+            ) { sources -> sources.file(path)?.text }
+            KotlinAnalysisTestSupport.runAnalysis { verifySourceIndex("SessionInterop", "JavaInterop") }
+            publishEvent { assertNull(current(1, 131L)) }
+            val file = requireNotNull(current(1, 131L))
+            val provider = file.viewProvider
+            val virtualFile = provider.virtualFile
+            val document = requireNotNull(documents.getDocument(virtualFile))
+            assertSame(file, documents.getManagedFile(environment.project, document))
+            verifyClasses("SessionInterop", "JavaInterop")
+
+            var afterCommitChecks = 0
+            var afterCommitFailure: Throwable? = null
+            KotlinAnalysisTestSupport.awaitStage(onJavaDocumentEdt {
+              manager.addRunOnCommit(document) {
+                afterCommitChecks++
+                afterCommitFailure = runCatching {
+                  assertTrue(ApplicationManager.getApplication().isDispatchThread)
+                  assertTrue(manager.isCommitted(document))
+                  assertTrue(manager.getEventsSinceCommit(document).isEmpty())
+                  assertEquals(changed, file.text)
+                  assertEquals(changed, provider.contents.toString())
+                  assertEquals(changed, manager.getLastCommittedText(document).toString())
+                  assertNull(access.withCurrentJavaFile(path, 1, 131L, ICancelChecker.NOOP) { true })
+                  assertNull(access.withCurrentJavaFile(path, 2, 132L, ICancelChecker.NOOP) { true })
+                  verifySourceIndex("SessionInterop", "RenamedSessionInterop")
+                }.exceptionOrNull()
+              }
+            })
+            var notificationChecks = 0
+            var notificationFailure: Throwable? = null
+            val notifications = environment.project.messageBus.connect()
+            notifications.subscribe(PsiModificationTracker.TOPIC, PsiModificationTracker.Listener {
+              if (!ApplicationManager.getApplication().isDispatchThread) {
+                notificationChecks++
+                notificationFailure = notificationFailure ?: runCatching {
+                  assertTrue(manager.isCommitted(document))
+                  assertNull(access.withCurrentJavaFile(path, 1, 131L, ICancelChecker.NOOP) { true })
+                  assertNull(access.withCurrentJavaFile(path, 2, 132L, ICancelChecker.NOOP) { true })
+                  verifySourceIndex("RenamedSessionInterop", "SessionInterop")
+                }.exceptionOrNull()
+              }
+            })
+            try {
+              changeDocument(path, active, changed, version = 2, revision = 132L)
+              assertNull(current(2, 132L))
+              assertEquals(active, file.text)
+              publishEvent(JavaDocumentEvent.Kind.CHANGE) {
+                assertEquals(1, afterCommitChecks)
+                afterCommitFailure?.let { throw it }
+                assertEquals(0, notificationChecks)
+                assertEquals(changed, file.text)
+                assertTrue(manager.isCommitted(document))
+                assertTrue(manager.getEventsSinceCommit(document).isEmpty())
+                assertNull(current(1, 131L))
+                assertNull(current(2, 132L))
+                KotlinAnalysisTestSupport.runAnalysis { verifySourceIndex("SessionInterop", "RenamedSessionInterop") }
+              }
+              assertTrue("worker publication must notify while the revision is unavailable", notificationChecks > 0)
+              notificationFailure?.let { throw it }
+            } finally {
+              notifications.disconnect()
+            }
+            assertSame(file, current(2, 132L))
+            assertSame(provider, file.viewProvider)
+            assertSame(virtualFile, file.viewProvider.virtualFile)
+            assertSame(document, documents.getDocument(virtualFile))
+            assertEquals(changed, document.text)
+            assertEquals(changed, file.text)
+            assertEquals(changed, provider.contents.toString())
+            assertEquals(changed, manager.getLastCommittedText(document).toString())
+            assertTrue(manager.isCommitted(document))
+            assertTrue(manager.getEventsSinceCommit(document).isEmpty())
+            assertNull(current(1, 131L))
+            verifyClasses("RenamedSessionInterop", "SessionInterop")
+            publishEvent(JavaDocumentEvent.Kind.SAVE) { assertNull(current(2, 132L)) }
+            assertSame(file, current(2, 132L))
+            assertSame(document, documents.getDocument(virtualFile))
+
+            val capturedText = changed.replace("class RenamedSessionInterop", "class CapturedSessionInterop")
+            changeDocument(path, changed, capturedText, version = 3, revision = 133L)
+            val captured = JavaDocumentEvent(
+                JavaDocumentEvent.Kind.CHANGE, path, requireNotNull(FileManager.getActiveDocumentSnapshot(path)),
+            )
+            val latestText = capturedText.replace("class CapturedSessionInterop", "class LatestSessionInterop")
+            changeDocument(path, capturedText, latestText, version = 4, revision = 134L)
+            publishEvent(event = captured) {
+              assertNull(current(4, 134L))
+              KotlinAnalysisTestSupport.runAnalysis { verifySourceIndex("RenamedSessionInterop", "CapturedSessionInterop") }
+            }
+            assertEquals(capturedText, file.text)
+            KotlinAnalysisTestSupport.runAnalysis {
+              verifySourceIndex("CapturedSessionInterop", "LatestSessionInterop")
+              environment.javaSourceIndex.invalidate()
+              verifySourceIndex("CapturedSessionInterop", "LatestSessionInterop")
+            }
+            assertNull(current(4, 134L))
+            publishEvent(JavaDocumentEvent.Kind.CHANGE) {
+              assertNull(current(4, 134L))
+              KotlinAnalysisTestSupport.runAnalysis { verifySourceIndex("CapturedSessionInterop", "LatestSessionInterop") }
+            }
+            assertSame(file, current(4, 134L))
+            assertSame(document, documents.getDocument(virtualFile))
+            verifyClasses("LatestSessionInterop", "CapturedSessionInterop")
+
+            val psiManager = org.jetbrains.kotlin.com.intellij.psi.PsiManager.getInstance(environment.project)
+            val diskFile = KotlinAnalysisTestSupport.runAnalysis {
+              AnalysisApiGuard.withAccess(ICancelChecker.NOOP) {
+                ApplicationManager.getApplication().runReadAction(Computable {
+                  environment.project.analysisRead {
+                    val diskVirtualFile = requireNotNull(
+                        org.jetbrains.kotlin.com.intellij.openapi.vfs.VirtualFileManager.getInstance().findFileByNioPath(path),
+                    )
+                    requireNotNull(psiManager.findFile(diskVirtualFile)).also { assertEquals(disk, it.text) }
+                  }
+                })
+              }
+            }
+            fun verifyCloseHidden() {
+              assertTrue(environment.javaFiles.isAwaitingPublication(path))
+              assertSame(virtualFile, environment.sourceRegistry.virtualFile(path))
+              assertTrue(environment.javaFiles.isShadowed(diskFile))
+              assertNull(environment.javaFiles.currentFile(path))
+              assertNull(access.withJavaSourceFiles(
+                  callerPath, 1, 136L, listOf(path), ICancelChecker.NOOP,
+              ) { true })
+              assertNull(crossFile())
+              assertNull(crossFile(includeTarget = false))
+              val prefix = "com.tom.rv2ide.testing.kotlinfixture.app"
+              val scope = GlobalSearchScope.allScope(environment.project)
+              assertNull(environment.javaFiles.findClass("$prefix.JavaInterop", scope))
+              assertNull(environment.javaFiles.findClass("$prefix.LatestSessionInterop", scope))
+              val names = environment.javaFiles.knownClassNamesInPackage(FqName(prefix))
+              assertFalse("JavaInterop" in names)
+              assertFalse("LatestSessionInterop" in names)
+            }
+            var reloadChecks = 0
+            var closeNotificationChecks = 0
+            var closeCallbackFailure: Throwable? = null
+            val reloadListener = object : org.jetbrains.kotlin.com.intellij.psi.PsiTreeChangeAdapter() {
+              override fun childrenChanged(event: org.jetbrains.kotlin.com.intellij.psi.PsiTreeChangeEvent) {
+                if (event.file !== diskFile) return
+                reloadChecks++
+                closeCallbackFailure = closeCallbackFailure ?: runCatching {
+                  assertFalse(ApplicationManager.getApplication().isDispatchThread)
+                  verifyCloseHidden()
+                  verifySourceIndex("LatestSessionInterop", "JavaInterop")
+                }.exceptionOrNull()
+              }
+            }
+            val closeNotifications = environment.project.messageBus.connect()
+            closeNotifications.subscribe(PsiModificationTracker.TOPIC, PsiModificationTracker.Listener {
+              if (!ApplicationManager.getApplication().isDispatchThread) {
+                closeCallbackFailure = closeCallbackFailure ?: runCatching {
+                  verifyCloseHidden()
+                  val names = environment.javaSourceIndex.classesInPackage(
+                      ":app", "com.tom.rv2ide.testing.kotlinfixture.app",
+                  ).map { it.simpleName }
+                  if ("JavaInterop" in names) {
+                    closeNotificationChecks++
+                    verifySourceIndex("JavaInterop", "LatestSessionInterop")
+                  }
+                }.exceptionOrNull()
+              }
+            })
+            psiManager.addPsiTreeChangeListener(reloadListener)
+            try {
+              assertEquals(latestText, KotlinAnalysisTestSupport.runAnalysis { crossFile() })
+              closeDocument(path)
+              publishEvent(JavaDocumentEvent.Kind.CLOSE) {
+                assertEquals(0, reloadChecks)
+                assertEquals(0, closeNotificationChecks)
+                assertNull(documents.getManagedFile(environment.project, document))
+                KotlinAnalysisTestSupport.runAnalysis {
+                  AnalysisApiGuard.withAccess(ICancelChecker.NOOP) {
+                    ApplicationManager.getApplication().runReadAction(Computable {
+                      environment.project.analysisRead { verifyCloseHidden() }
+                    })
+                  }
+                  verifySourceIndex("LatestSessionInterop", "JavaInterop")
+                }
+              }
+              assertTrue("disk reload must expose its callback boundary", reloadChecks > 0)
+              assertTrue("close publication must notify before releasing its overlay", closeNotificationChecks > 0)
+              closeCallbackFailure?.let { throw it }
+            } finally {
+              psiManager.removePsiTreeChangeListener(reloadListener)
+              closeNotifications.disconnect()
+            }
+            assertNull(documents.getManagedFile(environment.project, document))
+            assertNull(environment.sourceRegistry.virtualFile(path))
+            assertEquals(disk, KotlinAnalysisTestSupport.runAnalysis { crossFile() })
+            verifyClasses("JavaInterop", "LatestSessionInterop")
+            assertEquals(disk, String(Files.readAllBytes(path), Charsets.UTF_8))
+
+            openDocument(path, active, version = 1, revision = 135L)
+            publishEvent { assertNull(current(1, 135L)) }
+            val reopened = requireNotNull(current(1, 135L))
+            assertNotSame(file, reopened)
+            val reopenedDocument = requireNotNull(documents.getDocument(reopened.viewProvider.virtualFile))
+            Files.delete(path)
+            closeDocument(path)
+            KotlinAnalysisTestSupport.runAnalysis { runtime.onFileRemoved(path) }
+            assertNull(documents.getManagedFile(environment.project, reopenedDocument))
+            assertNull(environment.sourceRegistry.virtualFile(path))
+            KotlinAnalysisTestSupport.runAnalysis {
+              assertTrue(environment.javaSourceIndex.classesBySimpleNamePrefix(":app", "SessionInterop", 10).isEmpty())
+              assertFalse(path in environment.javaSourceIndex.sourceFiles(":app"))
+              Files.write(path, disk.toByteArray(Charsets.UTF_8))
+              runtime.onFileCreated(path)
+              verifySourceIndex("JavaInterop", "SessionInterop")
+            }
+          } finally {
+            lease.close()
+          }
+        }
+      } finally {
+        closeDocument(path)
+        closeDocument(callerPath)
+        Files.deleteIfExists(callerPath)
+        Files.write(path, disk.toByteArray(Charsets.UTF_8))
       }
     }
   }

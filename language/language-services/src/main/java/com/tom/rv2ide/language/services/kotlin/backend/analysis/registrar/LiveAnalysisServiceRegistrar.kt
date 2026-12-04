@@ -20,6 +20,8 @@ import org.jetbrains.kotlin.com.intellij.lang.java.JavaLanguage
 import org.jetbrains.kotlin.com.intellij.psi.ElementManipulator
 import org.jetbrains.kotlin.com.intellij.psi.ElementManipulators
 import org.jetbrains.kotlin.com.intellij.psi.PsiLiteralExpression
+import org.jetbrains.kotlin.com.intellij.psi.BasicInspectionVisitorBean
+import org.jetbrains.kotlin.com.intellij.psi.JavaElementVisitor
 import org.jetbrains.kotlin.com.intellij.psi.impl.source.resolve.reference.impl.JavaReflectionReferenceContributor
 import org.jetbrains.kotlin.com.intellij.psi.impl.source.resolve.reference.impl.manipulators.StringLiteralManipulator
 import org.jetbrains.kotlin.com.intellij.psi.impl.cache.CacheManager
@@ -198,6 +200,15 @@ internal class LiveAnalysisServiceRegistrar(
   override fun registerApplicationServices(application: MockApplication) {
     PluginStructureProvider.registerApplicationServices(application, PLUGIN_PATH)
     LiveBytecodeRegistryKeys.install()
+    val basicVisitorName = "org.jetbrains.kotlin.com.intellij.inspection.basicVisitor"
+    CoreApplicationEnvironment.registerExtensionPoint(
+        application.extensionArea, basicVisitorName, BasicInspectionVisitorBean::class.java,
+    )
+    val basicVisitors = application.extensionArea.getExtensionPoint<BasicInspectionVisitorBean>(basicVisitorName)
+    val javaVisitorClass = JavaElementVisitor::class.java.name
+    if (basicVisitors.extensionList.none { it.clazz == javaVisitorClass }) {
+      basicVisitors.registerExtension(BasicInspectionVisitorBean().apply { clazz = javaVisitorClass }, application)
+    }
     installJavaAnnotationPackages(application)
     installProjectRootTestSourcesFilter(application)
     if (!application.extensionArea.hasExtensionPoint(RootType.ROOT_EP.name)) {
