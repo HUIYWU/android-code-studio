@@ -10,6 +10,8 @@ import com.tom.rv2ide.language.services.kotlin.backend.analysis.registrar.LiveJa
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.scheduler.AnalysisApiGuard
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.services.LiveJavaDocumentCommitProcessor.CommitOutcome
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.services.LiveJavaFileDocumentManager
+import com.tom.rv2ide.language.services.kotlin.backend.analysis.services.LiveDiagnosticLocalization
+import org.jetbrains.kotlin.com.intellij.l10n.LocalizationStateService
 import com.tom.rv2ide.progress.ICancelChecker
 import com.tom.rv2ide.projects.FileManager
 import com.tom.rv2ide.projects.models.ActiveDocumentSnapshot
@@ -84,6 +86,7 @@ internal class LiveJavaFileManager(
       val diskClassNames: Set<String>,
       var session: OverlaySession? = null,
       var ready: Boolean = true,
+      var reparseForLocale: Boolean = false,
       var indexedClasses: List<Pair<String, PsiClass>> = emptyList(),
   )
 
@@ -91,6 +94,33 @@ internal class LiveJavaFileManager(
   private val files = LinkedHashMap<Path, Entry>()
   private val classes = HashMap<String, MutableList<PsiClass>>()
   private var closed = false
+  private val localization = ApplicationManager.getApplication().getService(LocalizationStateService::class.java)
+      as LiveDiagnosticLocalization
+
+  init {
+    localization.attach(this)
+  }
+
+  fun localeChanged() {
+    ThreadingAssertions.assertEventDispatchThread()
+    write {
+      check(!closed)
+      files.values.forEach { entry ->
+        if (entry.ready) {
+          index(entry, add = false)
+          (entry.file.viewProvider as AbstractFileViewProvider).onContentReload()
+          index(entry, add = true)
+        } else {
+          entry.reparseForLocale = true
+        }
+      }
+      invalidateJavaPsiCaches(project)
+      files.keys.mapNotNull(registry::moduleForPath).distinct().forEach { module ->
+        project.publishModificationEvent(KotlinModuleOutOfBlockModificationEvent(module))
+      }
+      onChanged()
+    }
+  }
 
   fun interface Publication {
     fun publish()
@@ -185,7 +215,13 @@ internal class LiveJavaFileManager(
             } finally {
               if (trace) sourceIndexNs = System.nanoTime() - sourceStartedAt
             }
-            if (changed) {
+            val localeReparsed = entry.reparseForLocale
+            if (localeReparsed) {
+              index(entry, add = false)
+              (provider as AbstractFileViewProvider).onContentReload()
+              entry.reparseForLocale = false
+            }
+            if (changed || localeReparsed) {
               val classStartedAt = if (trace) System.nanoTime() else 0L
               try {
                 index(entry, add = true)
@@ -199,7 +235,7 @@ internal class LiveJavaFileManager(
             }
             val invalidationStartedAt = if (trace) System.nanoTime() else 0L
             try {
-              if (changed) sourceChanged(normalized)
+              if (changed || localeReparsed) sourceChanged(normalized)
               else if (saved) nullArguments.sourceChanged(normalized)
             } finally {
               if (trace) invalidationNs = System.nanoTime() - invalidationStartedAt
@@ -495,6 +531,7 @@ internal class LiveJavaFileManager(
         project.analysisCleanup {
           if (closed) return@analysisCleanup
           closed = true
+          localization.detach(this)
           files.values.forEach {
             it.ready = false
             it.session?.commit?.discard()

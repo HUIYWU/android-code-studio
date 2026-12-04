@@ -8,6 +8,7 @@ import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment.Companion.get
 import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment.Companion.underApplicationLock
 import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreProjectEnvironment
 import com.tom.rv2ide.language.services.kotlin.backend.analysis.services.LiveJavaDocumentCommitServices
+import com.tom.rv2ide.language.services.kotlin.backend.analysis.services.LiveDiagnosticLocalization
 import org.jetbrains.kotlin.com.intellij.openapi.Disposable
 import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer
 import org.jetbrains.kotlin.config.CompilerConfiguration
@@ -27,6 +28,7 @@ internal object KotlinProjectEnvironmentBootstrap {
             applicationEnvironment = it
           }
       LiveJavaDocumentCommitServices.install(environment.application)
+      LiveDiagnosticLocalization.install(environment.application)
       environment
     }
     val projectEnvironment = StandaloneProjectFactory.createProjectEnvironment(
