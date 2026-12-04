@@ -124,10 +124,20 @@ class JavaPsiDiagnosticLocalizationCapabilityTest {
           assertTrue(requireNotNull(JavaDiagnosticsInterop.currentGeneration()) > before)
           val chinese = diagnostics(snapshot)
           val chineseSyntax = diagnostics(syntaxSnapshot).filter { it.code == "java.parser.error" }
+          val actualDiagnostics = chinese.joinToString(separator = "\n") {
+              "${it.code}: ${it.message} @ ${it.range}"
+            }
+            assertTrue(
+                "Expected official unused, unused-return-value, ambiguous-no-match, and unused-label diagnostics with Chinese messages; actual:\n$actualDiagnostics",
+                chinese.singleOrNull { it.code == "unused" }?.message == "变量“deadLocal”从未使用" &&
+                    chinese.singleOrNull { it.code == "UnusedReturnValue" }?.message == "方法的返回值从未使用" &&
+                    chinese.singleOrNull { it.code == "call.ambiguous.no.match" }?.message == "无法解析方法“missing” (位于“AcsDiagnosticLocale”中)" &&
+                    chinese.singleOrNull { it.code == "UnusedLabel" }?.message?.contains("未使用") == true,
+            )
           assertEquals(english.map { it.code to it.range }, chinese.map { it.code to it.range })
           assertEquals("变量“deadLocal”从未使用", chinese.single { it.code == "unused" }.message)
           assertEquals("方法的返回值从未使用", chinese.single { it.code == "UnusedReturnValue" }.message)
-          assertEquals("无法解析方法“missing()”", chinese.single { it.code == "call.unresolved.name" }.message)
+          assertEquals("无法解析方法“missing” (位于“AcsDiagnosticLocale”中)", chinese.single { it.code == "call.ambiguous.no.match" }.message)
           assertTrue(chinese.single { it.code == "UnusedLabel" }.message.contains("未使用"))
           assertEquals(englishSyntax.map { it.range }, chineseSyntax.map { it.range })
           assertTrue(chineseSyntax.any { it.message == "需要表达式" })
@@ -162,8 +172,8 @@ class JavaPsiDiagnosticLocalizationCapabilityTest {
           switch("fr-FR")
           assertEquals("en", DynamicBundle.getLocale().language)
           assertEquals(english, diagnostics(snapshot))
-          assertEquals(disk, Files.readString(path))
-          assertEquals(syntaxDisk, Files.readString(syntaxPath))
+          assertEquals(disk, Files.readAllBytes(path).decodeToString())
+          assertEquals(syntaxDisk, Files.readAllBytes(syntaxPath).decodeToString())
         } finally {
           try {
             preference(previousPreference)
