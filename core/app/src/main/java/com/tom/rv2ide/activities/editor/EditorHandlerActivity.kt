@@ -35,6 +35,7 @@ import com.tom.rv2ide.actions.ActionData
 import com.tom.rv2ide.actions.ActionItem.Location.EDITOR_TOOLBAR
 import com.tom.rv2ide.actions.ActionsRegistry.Companion.getInstance
 import com.tom.rv2ide.actions.FillMenuParams
+import com.tom.rv2ide.actions.etc.ToggleEditorModeAction
 import com.tom.rv2ide.editor.language.treesitter.JavaLanguage
 import com.tom.rv2ide.editor.language.treesitter.JsonLanguage
 import com.tom.rv2ide.editor.language.treesitter.KotlinLanguage
@@ -228,6 +229,7 @@ open class EditorHandlerActivity : ProjectHandlerActivity(), IEditorHandler {
       menu.setOptionalIconsVisible(true)
     }
 
+    content.editorToolbar.pinnedActionItemId = ToggleEditorModeAction.ID.hashCode()
     val data = createToolbarActionData()
     getInstance().fillMenu(FillMenuParams(data, EDITOR_TOOLBAR, menu))
     return true
@@ -284,6 +286,18 @@ open class EditorHandlerActivity : ProjectHandlerActivity(), IEditorHandler {
       data.put(File::class.java, currentEditor.file)
     }
     return data
+  }
+
+  internal val isBrowseMode: Boolean
+    get() = editorViewModel.isBrowseMode
+
+  internal fun toggleEditorMode() {
+    val browseMode = !isBrowseMode
+    editorViewModel.isBrowseMode = browseMode
+    for (index in 0 until editorViewModel.getOpenedFileCount()) {
+      getEditorAtIndex(index)?.isBrowseMode = browseMode
+    }
+    invalidateOptionsMenu()
   }
 
   override fun getCurrentEditor(): CodeEditorView? {
@@ -356,7 +370,7 @@ open class EditorHandlerActivity : ProjectHandlerActivity(), IEditorHandler {
       return -1
     }
 
-    val editor = CodeEditorView(this, file, selection!!)
+    val editor = CodeEditorView(this, file, selection!!, initialBrowseMode = isBrowseMode)
     editor.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
     editor.visibility = View.INVISIBLE
 

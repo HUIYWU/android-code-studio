@@ -42,6 +42,11 @@ class FindActionMenu(context: Context, override val order: Int) :
 
   override fun prepare(data: ActionData) {
     super<EditorActivityAction>.prepare(data)
+    if (data.getActivity()?.isBrowseMode == true) {
+      visible = false
+      enabled = false
+      return
+    }
     super<ActionMenu>.prepare(data)
   }
 }

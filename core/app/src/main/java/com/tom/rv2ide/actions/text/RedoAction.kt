@@ -63,7 +63,8 @@ class RedoAction(context: Context, override val order: Int) : EditorRelatedActio
   override fun prepare(data: ActionData) {
     super.prepare(data)
 
-    if (!visible) {
+    if (!visible || data.getActivity()?.isBrowseMode == true) {
+      markInvisible()
       return
     }
 

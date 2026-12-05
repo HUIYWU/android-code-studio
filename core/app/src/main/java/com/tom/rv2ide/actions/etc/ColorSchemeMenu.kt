@@ -74,7 +74,7 @@ class ColorSchemeMenu(context: Context, override val order: Int) :
         return
       }
       
-      if (!editor.isEditable) {
+      if (!editor.isEditable && data.getActivity()?.isBrowseMode != true) {
         visible = false
         enabled = false
         return

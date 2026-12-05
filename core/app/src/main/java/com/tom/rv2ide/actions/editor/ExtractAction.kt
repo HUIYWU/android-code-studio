@@ -23,6 +23,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.tom.rv2ide.R
 import com.tom.rv2ide.actions.ActionData
 import com.tom.rv2ide.actions.BaseEditorAction
+import com.tom.rv2ide.activities.editor.EditorHandlerActivity
 import java.io.File
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
@@ -81,7 +82,8 @@ class ExtractAction(private val context: Context, override val order: Int) : Bas
     }
 
     val editor = getEditor(data)
-    visible = editor?.isEditable ?: false
+    val browseMode = (context as? EditorHandlerActivity)?.isBrowseMode == true
+    visible = editor != null && (editor.isEditable || browseMode)
     enabled = visible && hasSelectedText(data)
   }
 

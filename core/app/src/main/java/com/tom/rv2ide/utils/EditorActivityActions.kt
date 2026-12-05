@@ -39,6 +39,7 @@ import com.tom.rv2ide.actions.etc.TextActionMenuAction
 import com.tom.rv2ide.actions.etc.LaunchAppAction
 import com.tom.rv2ide.actions.etc.PreviewLayoutAction
 import com.tom.rv2ide.actions.etc.ReloadColorSchemesAction
+import com.tom.rv2ide.actions.etc.ToggleEditorModeAction
 import com.tom.rv2ide.actions.file.CloseAllFilesAction
 import com.tom.rv2ide.actions.file.CloseFileAction
 import com.tom.rv2ide.actions.file.CloseOtherFilesAction
@@ -69,6 +70,7 @@ class EditorActivityActions {
       var order = 0
 
       // Toolbar actions
+      registry.registerAction(ToggleEditorModeAction(context, order++))
       registry.registerAction(UndoAction(context, order++))
       registry.registerAction(RedoAction(context, order++))
       registry.registerAction(QuickRunWithCancellationAction(context, order++))

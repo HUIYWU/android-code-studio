@@ -93,6 +93,7 @@ class EditorSearchLayout(context: Context, val editor: IDEEditor) : FrameLayout(
   }
 
   fun beginSearchMode() {
+    if (searchInputTextWatcher != null) return
     searchInputTextWatcher = SearchInputTextChangeListener(editor)
     findInFileBinding.searchInput.addTextChangedListener(searchInputTextWatcher)
     findInFileBinding.searchInput.setOnEditorActionListener { _, actionId, _ ->
@@ -104,17 +105,20 @@ class EditorSearchLayout(context: Context, val editor: IDEEditor) : FrameLayout(
     findInFileBinding.root.visibility = VISIBLE
   }
 
+  fun endSearchMode() {
+    val watcher = searchInputTextWatcher ?: return
+    findInFileBinding.searchInput.removeTextChangedListener(watcher)
+    findInFileBinding.root.visibility = GONE
+    searchInputTextWatcher = null
+    editor.searcher.onClose()
+  }
+
   private fun onSearchActionClick(v: View) {
-    val searcher = editor.searcher
     if (v.id == findInFileBinding.close.id) {
-      if (this.searchInputTextWatcher == null) {
-        return
-      }
-      findInFileBinding.searchInput.removeTextChangedListener(this.searchInputTextWatcher)
-      findInFileBinding.root.visibility = GONE
-      this.searchInputTextWatcher = null
-      searcher.onClose()
+      endSearchMode()
+      return
     }
+    val searcher = editor.searcher
     if (!searcher.hasQuery()) {
       return
     }

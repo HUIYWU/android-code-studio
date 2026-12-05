@@ -128,6 +128,8 @@
   <string name="terminal_session_name">Session %1$d</string>
   <string name="terminal_close_session">Close Session</string>
   <string name="edit">Edit</string>
+  <string name="editor_switch_to_edit_mode">Switch to edit mode</string>
+  <string name="editor_switch_to_browse_mode">Switch to browse mode</string>
   <string name="reset">Reset</string>
   <string name="app_logs">App Logs</string>
   <string name="ide_logs">IDE Logs</string>

@@ -50,6 +50,7 @@ class EditorViewModel : ViewModel() {
 
   internal val _filesModified = MutableLiveData(false)
   internal val _filesSaving = MutableLiveData(false)
+  internal var isBrowseMode = false
 
   private val _openedFiles = MutableLiveData<OpenedFilesCache>()
   private val _isBoundToBuildService = MutableLiveData(false)

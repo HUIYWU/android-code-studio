@@ -50,6 +50,7 @@ tasks.withType<Test>().configureEach {
   val hostNativeLibraryDir =
       rootProject.file("$home/usr/jvm-test-lib").absoluteFile
   systemProperty("java.library.path", hostNativeLibraryDir.absolutePath)
+  jvmArgs("--add-opens=java.base/java.util=ALL-UNNAMED")
 }
 
 kapt {

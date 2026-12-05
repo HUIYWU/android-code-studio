@@ -149,7 +149,7 @@ public class SymbolInputAdapter extends RecyclerView.Adapter<SymbolInputAdapter.
   }
 
   void insertSymbol(String text, int selectionOffset) {
-    if (selectionOffset < 0 || selectionOffset > text.length()) {
+    if (!editor.isEditable() || selectionOffset < 0 || selectionOffset > text.length()) {
       return;
     }
 

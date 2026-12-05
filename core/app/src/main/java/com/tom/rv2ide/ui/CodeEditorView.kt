@@ -70,13 +70,23 @@ import com.tom.rv2ide.managers.PreferenceManager
 import android.graphics.Typeface
 
 @SuppressLint("ViewConstructor")
-class CodeEditorView(context: Context, file: File, selection: Range) :
+class CodeEditorView(context: Context, file: File, selection: Range, initialBrowseMode: Boolean) :
     LinearLayoutCompat(context), Closeable {
 
   private var _binding: LayoutCodeEditorBinding? = null
   private var requestedFile: File = file
   private var _searchLayout: EditorSearchLayout? = null
   private var _suggestionView: SuggestionView? = null
+  private var editingDisableCount = 0
+
+  internal var isBrowseMode = initialBrowseMode
+    set(value) {
+      if (field == value) return
+      field = value
+      if (editingDisableCount == 0) updateEditorEditability()
+      if (value) _searchLayout?.endSearchMode()
+    }
+
   private val prefManager: PreferenceManager
     get() = BaseApplication.getBaseInstance().prefManager
     
@@ -274,6 +284,7 @@ class CodeEditorView(context: Context, file: File, selection: Range) :
 
   /** Begins search mode and shows the [search layout][EditorSearchLayout]. */
   fun beginSearch() {
+    if (isBrowseMode) return
     if (_binding == null) {
       log.warn("Editor layout is null; cannot begin search")
       return
@@ -378,12 +389,18 @@ class CodeEditorView(context: Context, file: File, selection: Range) :
     }
   }
 
+  private fun updateEditorEditability() {
+    _binding?.editor?.isEditable = !isBrowseMode && editingDisableCount == 0
+  }
+
   private inline fun <R : Any?> withEditingDisabled(action: () -> R): R {
-    return try {
-      _binding?.editor?.isEditable = false
-      action()
+    editingDisableCount++
+    try {
+      if (editingDisableCount == 1) updateEditorEditability()
+      return action()
     } finally {
-      _binding?.editor?.isEditable = true
+      editingDisableCount--
+      if (editingDisableCount == 0) updateEditorEditability()
     }
   }
 

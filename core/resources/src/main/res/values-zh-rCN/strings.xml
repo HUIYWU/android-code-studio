@@ -24,6 +24,8 @@
   <string name="terminal_session_name">会话 %1$d</string>
   <string name="terminal_close_session">关闭会话</string>
   <string name="edit">编辑</string>
+  <string name="editor_switch_to_edit_mode">切换到编辑模式</string>
+  <string name="editor_switch_to_browse_mode">切换到浏览模式</string>
   <string name="reset">重置</string>
   <string name="updater_download">下载</string>
   <string name="app_logs">应用日志</string>

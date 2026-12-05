@@ -35,6 +35,7 @@ class ExtendedMenuToolbar : MaterialToolbar {
 
   private var cachedRequiredSpace: Float = 0f
   private var cachedItemWidth: Int = 0
+  var pinnedActionItemId: Int? = null
 
   constructor(context: Context) : super(context)
 
@@ -104,7 +105,7 @@ class ExtendedMenuToolbar : MaterialToolbar {
 
       itemsModified++
 
-      if (itemsModified < maxItemCount) {
+      if (item.itemId == pinnedActionItemId || itemsModified < maxItemCount) {
         item.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
       } else {
         item.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
